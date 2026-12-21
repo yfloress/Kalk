@@ -19,66 +19,6 @@ Ungraded evaluations always count as 0 (reflects real current standing).
 This repo follows a clean modular architecture with strict separation of concerns:
 `Events → App (state/logic) → Model (domain) → Persistence (disk)` and `App → UI (rendering)`.
 
-```
-src/
-├── main.rs          # Entry point, terminal setup, panic hooks (bootstrap only)
-├── app/
-│   ├── mod.rs       # App struct, enums, Default, load(), getters, navigation
-│   ├── forms.rs     # Form handling: course/category/eval editing, deletion, weight mgmt
-│   ├── actions.rs   # Secondary actions: templates, language, settings, global grade, yank/paste, bulk-add
-│   ├── semesters.rs # Semester navigation/CRUD, session persistence (config())
-│   ├── welcome.rs   # First-run wizard: language, then Nerd Font check
-│   ├── attendance.rs # Attendance popup state
-│   ├── input.rs     # InputField enum and form-field focus/toggle cycling
-│   ├── status.rs    # StatusSeverity and the status-message setters
-│   ├── history.rs   # Undo/redo snapshots (captures all semesters)
-│   ├── backup.rs    # Export / import of the whole library
-│   ├── share.rs     # Share a course's structure (no grades) as import JSON
-│   ├── simulation.rs # "What if" mode: edits are never saved, restored on exit
-│   ├── search.rs    # Fuzzy search (`/`) over the library or the templates
-│   ├── text_edit.rs # Cursor-aware editing shared by every text field
-│   ├── import_wizard.rs # AI import wizard state and its JSON editor
-│   └── import.rs    # AI import schema, parsing and validation
-├── model/
-│   ├── mod.rs       # Evaluation, Course, CourseOutcome, WeightValidation, templates
-│   ├── needed.rs    # NeededGrade and the single-evaluation solver
-│   ├── category.rs  # Category, CategoryRules, AveragingMethod, MinimumNotMetAction
-│   ├── semester.rs  # Semester, SemesterMetrics, cumulative_average
-│   ├── outlook.rs   # Best case, margin, pending weight, grade needed across what is left
-│   ├── attendance.rs # Attendance record, percentage and consequence
-│   ├── global.rs    # Global exam grade computation
-│   └── tests.rs     # All model unit tests (cfg(test) only)
-├── ui/
-│   ├── mod.rs       # Main draw, panel rendering (courses, categories)
-│   ├── home.rs      # Home screen: semester list, dashboard metrics, semester popups
-│   ├── welcome.rs   # First-run wizard rendering
-│   ├── attendance_popup.rs # Attendance popup rendering
-│   ├── backup_popup.rs # Backup import popup
-│   ├── panels.rs    # Evaluations panel and footer rendering
-│   ├── popups.rs    # Popup dialogs (template, delete, language, save-template)
-│   ├── course_category_forms.rs # Course and category forms, declared as rows
-│   ├── form_view.rs # Scrolling form layout that keeps the focused field visible
-│   ├── search_popup.rs # Fuzzy search popup
-│   ├── transitions.rs # Optional popup fade (render-only, off in 256 colours)
-│   ├── eval_popups.rs # Evaluation popup, global grade entry, bulk-add evaluations
-│   └── helpers.rs   # Shared rendering helpers (input fields, toggles) and formatting functions
-├── backup.rs        # Backup file format, paths and validation
-├── templates.rs     # Built-in course templates (language-aware)
-├── events.rs        # Keyboard event handling and dispatch
-├── events_tests.rs  # Key-dispatch tests (editing, search, JSON editor)
-├── i18n/
-│   ├── mod.rs       # Language enum and the Messages struct
-│   ├── en.rs        # English translation table
-│   └── es.rs        # Spanish translation table
-└── persistence.rs   # JSON storage (XDG dirs, atomic writes, v1 -> v2 migration)
-
-~/.local/share/kalk/
-├── data.json           # Semesters and their courses (schema_version 2)
-├── data.json.v1.bak    # Pre-migration backup, written once
-├── config.json         # User configuration (language, nerd fonts, last session, configured)
-└── user_templates.json # User-created templates
-```
-
 ## Workflow Rules (Important)
 - **Courses live inside a semester.** `App` holds `semesters` (never empty) and
   `selected_semester`; reach the active semester's courses through
@@ -112,27 +52,17 @@ src/
 - **`data.json` is versioned.** Changing the on-disk shape means bumping
   `DATA_SCHEMA_VERSION` and extending `migrate()` in `persistence.rs`.
 - **Domain logic lives in `model/`** — grade calculations, averages, weight validation, needed-grade formulas. Never put math in `ui/`.
-- **`model/mod.rs`** owns Course, Evaluation, WeightValidation, and template structs; **`model/needed.rs`** owns NeededGrade and the single-evaluation solver.
-- **`model/category.rs`** owns Category, CategoryRules, and related enums (AveragingMethod, MinimumNotMetAction).
-- **`model/tests.rs`** contains all model unit tests — tests are separated from production code.
 - **`ui/` only renders** — it reads state from `App` and formats for display. No mutations, no calculations beyond formatting strings.
-- **`ui/mod.rs`** handles the main layout, courses panel, and categories panel.
-- **`ui/panels.rs`** handles the evaluations panel and footer rendering (extracted to keep files manageable).
-- **`ui/popups.rs`** handles primary popup overlays (template selection, deletions, language, save-as-template); course and category forms live in `ui/course_category_forms.rs` and render through `FormView`.
 - **Text fields edit through `App::edit_focused_text`.** It owns the cursor
   (`tui-input`) and the per-field character filter; never push to an `edit_*`
   string from `events.rs`.
 - **Transitions are render-only.** `ui/transitions.rs` must never change `App`
   state, and it stays off when `App.animations` is false or the palette fell
   back to 256 colours.
-- **`ui/eval_popups.rs`** handles evaluation-related popups (evaluation editing, global grade entry, bulk-add evaluations).
 - **Every popup ends in a keybinding hint** rendered by `ui/keyhints.rs`. Never
   hand-roll one, and never bake the key into an i18n string — the key belongs to
   the code, the label to the translation.
-- **`ui/helpers.rs`** contains shared rendering helpers (`centered_rect`, `render_input_field`, `render_toggle_field`, `focused_border_style`) and formatting functions (`format_course_status`, `format_course_average`, `format_weight_validation`, `format_needed_grade`).
 - **`app/mod.rs` coordinates** — holds state, navigation, getters, delegates to `model/` for domain logic and `persistence.rs` for disk I/O.
-- **`app/forms.rs`** handles form input/confirmation for courses, categories, evaluations, deletion, and weight management.
-- **`app/actions.rs`** handles secondary actions: template save/delete, language selection, settings, global grade entry, evaluation yank/paste, and bulk-add evaluations.
 - **`events.rs` dispatches** — maps key presses to `App` methods. No business logic here.
 - **`main.rs` is bootstrap only** — terminal setup, panic hooks, main loop. Nothing else.
 - **Errors must be visible to the user** — use `app.set_status(msg)` instead of `eprintln!`. The user cannot see stderr in alternate screen mode.
@@ -210,18 +140,6 @@ Always ask the user to run them. Use `nix develop -c` prefix for all Cargo comma
   ```
 
 ## Dependencies
-- **ratatui** — TUI rendering
-- **crossterm** — terminal backend
-- **serde + serde_json** — JSON serialization
-- **directories** — XDG path resolution
-- **uuid** — unique IDs for entities
-- **color-eyre** — error handling
-- **tui-input** — cursor editing in single-line fields
-- **tui-scrollview** — scrolling forms
-- **nucleo-matcher** — fuzzy search
-- **ratatui-textarea** — JSON editor in the AI import
-- **tachyonfx** — popup transitions
-
 Do not add dependencies without discussing with the user first.
 
 ## Safety Rules
