@@ -22,9 +22,8 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
+    style::Style,
+    widgets::{Block, Borders, Clear, Paragraph},
 };
 
 use crate::app::App;
@@ -33,19 +32,19 @@ use crate::model::cumulative_average;
 use super::dashboard::draw_dashboard;
 use super::empty_state::draw_empty_state;
 use super::helpers::{
-    centered_rows, draw_scrollbar, focused_border_style, render_delete_confirmation,
-    render_input_field, truncate,
+    centered_rows, focused_border_style, render_delete_confirmation, render_input_field,
 };
 use super::icons::icons;
 use super::keyhints::{render_hint, styled_keybindings};
 use super::surfaces::popup_block;
 use super::theme::theme;
 use super::transitions::Motion;
+use super::wheel::{WheelItem, draw_wheel};
 use super::wordmark::{WORDMARK_HEIGHT, WORDMARK_WIDTH, draw_wordmark};
 
 pub fn draw_home(frame: &mut Frame, app: &App, motion: &Motion) {
     let [semesters, dashboard, footer] = home_areas(app, frame.area());
-    draw_semester_list(frame, app, semesters);
+    draw_semester_list(frame, app, motion, semesters);
     draw_dashboard(frame, app, motion, dashboard);
     draw_home_footer(frame, app, footer);
 }
@@ -67,62 +66,46 @@ pub(super) fn dashboard_panel(app: &App, area: Rect) -> Rect {
     home_areas(app, area)[1]
 }
 
-fn draw_semester_list(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_semester_list(frame: &mut Frame, app: &App, motion: &Motion, area: Rect) {
     let m = app.messages();
     let t = theme();
     let ic = icons(app.use_nerd_fonts);
+    let title = format!(" {}{} ({}) ", ic.course, m.semesters, app.semesters.len());
+    let block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(t.border_type)
+        .border_style(focused_border_style(true));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
 
-    let width = usize::from(area.width)
-        .saturating_sub(3)
-        .saturating_sub(ic.highlight.chars().count());
-
-    let items: Vec<ListItem> = app
+    let items: Vec<WheelItem> = app
         .semesters
         .iter()
-        .map(|s| {
-            let average = cumulative_average(std::slice::from_ref(s))
-                .map(|average| format!("{average:.0}"))
-                .unwrap_or_default();
-            // The averages line up against the right border.
-            let name = truncate(&s.name, width.saturating_sub(4));
-            let padding = width.saturating_sub(name.chars().count());
-            Line::from(vec![
-                Span::styled(name, Style::default().add_modifier(Modifier::BOLD)),
-                Span::styled(
-                    format!("{average:>padding$}"),
-                    Style::default().fg(t.text_secondary),
-                ),
-            ])
+        .map(|semester| {
+            let count = semester.courses.len();
+            let noun = if count == 1 {
+                m.course_singular
+            } else {
+                m.course_plural
+            };
+            let average = cumulative_average(std::slice::from_ref(semester));
+            WheelItem {
+                name: semester.name.clone(),
+                value: average.map_or("\u{2013}".to_string(), |a| format!("{a:.0}")),
+                detail: format!("\u{b7} {count} {noun}"),
+                color: t.status_info,
+            }
         })
-        .map(ListItem::new)
         .collect();
-
-    let title = format!(" {}{} ({}) ", ic.course, m.semesters, app.semesters.len());
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .title(title)
-                .borders(Borders::ALL)
-                .border_type(t.border_type)
-                .border_style(focused_border_style(true)),
-        )
-        .highlight_style(
-            Style::default()
-                .bg(t.highlight_bg)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol(ic.highlight);
-
-    let mut state = ListState::default();
-    state.select(Some(app.selected_semester));
-    frame.render_stateful_widget(list, area, &mut state);
-    // Marks how far into the semester list the window sits.
-    draw_scrollbar(
+    draw_wheel(
         frame,
-        area,
-        app.semesters.len(),
-        area.height.saturating_sub(2) as usize,
-        state.offset(),
+        &items,
+        app.selected_semester,
+        motion.turn,
+        true,
+        m.list_start,
+        inner,
     );
 }
 

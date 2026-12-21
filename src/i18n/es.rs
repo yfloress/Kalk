@@ -464,6 +464,7 @@ una acción que lo nombre:
     grade_short: "Nota",
     help_jump_category: "Categoría anterior / siguiente",
     eval_minimum: "cada una mín.",
+    list_start: "inicio",
     metric_goal: "Meta",
     path_secured: "Apruebas incluso con ceros",
     effort_on_track: "En camino",

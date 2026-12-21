@@ -25,7 +25,7 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use super::theme::theme;
+use super::theme::{blend, theme};
 
 const ART: &str = r#" ___  __    ________  ___       ___  __
 |\  \|\  \ |\   __  \|\  \     |\  \|\  \
@@ -90,15 +90,6 @@ fn color_at(x: f64, y: f64, shine: Option<f64>) -> Color {
     blend(ink, t.text_primary, (1.0 - distance / GLOW).max(0.0))
 }
 
-/// Mix two RGB colours. Indexed ones cannot be mixed: the nearer one is used.
-fn blend(from: Color, to: Color, amount: f64) -> Color {
-    let (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) = (from, to) else {
-        return if amount < 0.5 { from } else { to };
-    };
-    let mix = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * amount).round() as u8;
-    Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,13 +112,5 @@ mod tests {
             }
         }
         assert_ne!(color_at(23.0, 3.0, Some(0.5)), color_at(23.0, 3.0, None));
-    }
-
-    #[test]
-    fn colours_blend_only_when_they_are_rgb() {
-        let (black, white) = (Color::Rgb(0, 0, 0), Color::Rgb(200, 100, 50));
-        assert_eq!(blend(black, white, 0.5), Color::Rgb(100, 50, 25));
-        let (a, b) = (Color::Indexed(1), Color::Indexed(2));
-        assert_eq!((blend(a, b, 0.2), blend(a, b, 0.8)), (a, b));
     }
 }

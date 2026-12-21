@@ -662,32 +662,28 @@ impl App {
     // Navigation
     // =========================================================================
 
+    /// Turn the list of courses by one. It has no ends: past the last course
+    /// comes the first.
     pub fn next_course(&mut self) {
-        if self.courses().is_empty() {
-            self.selected_course = None;
-            return;
-        }
-        self.selected_course = Some(match self.selected_course {
-            Some(i) => (i + 1).min(self.courses().len() - 1),
-            None => 0,
-        });
-        self.reset_category_selection();
+        self.turn_courses(1);
     }
 
     pub fn previous_course(&mut self) {
-        if self.courses().is_empty() {
-            self.selected_course = None;
-            return;
-        }
-        self.selected_course = Some(match self.selected_course {
-            Some(i) => i.saturating_sub(1),
-            None => 0,
-        });
+        self.turn_courses(-1);
+    }
+
+    fn turn_courses(&mut self, step: isize) {
+        let count = self.courses().len();
+        self.selected_course = match self.selected_course {
+            _ if count == 0 => None,
+            Some(i) => Some((i as isize + step).rem_euclid(count as isize) as usize),
+            None => Some(0),
+        };
         self.reset_category_selection();
     }
 
-    /// Move to the next template in the list.  Clamped like the side panels:
-    /// at the end of the list the cursor stays put instead of wrapping.
+    /// Move to the next template in the list.  At the end of the list the
+    /// cursor stays put instead of wrapping.
     pub fn next_template(&mut self) {
         let count = self.selectable_templates_count();
         if count > 0 {
