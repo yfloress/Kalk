@@ -158,6 +158,14 @@ Always ask the user to run them. Use `nix develop -c` prefix for all Cargo comma
   - Add status_message for user-visible errors
   ```
 
+## Releases
+- Bump `version` in `Cargo.toml` (and `Cargo.lock`), commit, then push an
+  annotated tag `vX.Y.Z`: its message becomes the release notes.
+- `.github/workflows/release.yml` builds, tests and leaves a **draft** release;
+  the user publishes it. It fails if the tag and `Cargo.toml` disagree.
+- Package names carry no version, so the download links in the README always
+  point to the latest release. Never move a tag that has been pushed.
+
 ## Dependencies
 Do not add dependencies without discussing with the user first.
 

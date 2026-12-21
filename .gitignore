@@ -33,3 +33,6 @@ target/
 .direnv/
 
 **/.claude
+
+# Built by packaging/package.sh
+/dist

@@ -32,8 +32,19 @@ you need on what is left. No spreadsheets, no account, no mouse.
 
 ## Install
 
-You need [Git](https://git-scm.com/) and [Rust](https://rustup.rs/) 1.89 or
-newer, on Linux or macOS.
+On **Linux** (x86_64), with nothing else to install:
+
+```bash
+curl -fL https://github.com/yfloress/Kalk/releases/latest/download/kalk-linux-x86_64.tar.gz | tar xz
+cd kalk-linux-x86_64
+./install.sh --user
+```
+
+On a **Mac with an Apple chip** it is the same, with `kalk-macos-aarch64` in
+place of `kalk-linux-x86_64`.
+
+On other machines, or to build it yourself, you need
+[Git](https://git-scm.com/) and [Rust](https://rustup.rs/) 1.89 or newer:
 
 ```bash
 git clone https://github.com/yfloress/Kalk.git

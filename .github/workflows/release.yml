@@ -1,0 +1,99 @@
+name: Release
+
+# Pushing a tag such as v1.2.1 builds Kalk for each platform and leaves a draft
+# release with the binaries attached. Nothing is public until the draft is
+# published by hand.
+#
+# Run by hand from the Actions tab, it builds and tests everything the same way
+# but creates no release: a rehearsal.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Only the job that creates the release may write.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          # musl links everything in, so one binary runs on any distribution.
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - name: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: "true"
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Tag matches the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag is $TAG but Cargo.toml says $version"
+            exit 1
+          fi
+
+      # The devShell would link against the Nix store, which nobody else has.
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+
+      - name: Test
+        run: cargo test --locked --target ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package
+        run: packaging/package.sh "target/${{ matrix.target }}/release/kalk" "kalk-${{ matrix.name }}"
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: kalk-${{ matrix.name }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Collect the packages
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # The message of the tag is what the release says.
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The checkout keeps the commit of the tag but not its message.
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS)
+          gh release create "$TAG" dist/* --draft --verify-tag \
+            --title "Kalk ${TAG#v}" --notes-from-tag

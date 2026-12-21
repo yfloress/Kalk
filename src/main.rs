@@ -134,6 +134,11 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App)
 }
 
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("kalk {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     // Initialize panic hooks first (critical for terminal restoration)
     init_panic_hook()?;
 

@@ -220,9 +220,12 @@ if [ "$IS_MACOS" -eq 1 ]; then
     warn "macOS detected: only the binary will be installed (no desktop entry or icon)."
 fi
 
-# Build if binary doesn't exist or source is newer
+# Build if binary doesn't exist or source is newer. A downloaded release has no
+# source: its binary comes ready, next to this script.
 NEEDS_BUILD=0
-if [ ! -f "${BINARY}" ]; then
+if [ ! -f Cargo.toml ] && [ -f "${APP_NAME}" ]; then
+    BINARY="${APP_NAME}"
+elif [ ! -f "${BINARY}" ]; then
     NEEDS_BUILD=1
 elif [ -n "$(find src/ Cargo.toml Cargo.lock -newer "${BINARY}" 2>/dev/null)" ]; then
     NEEDS_BUILD=1

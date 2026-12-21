@@ -18,6 +18,7 @@ any other distribution with a recent Rust toolchain).
 
 ## Table of Contents
 
+- [Ready-made binary](#ready-made-binary)
 - [Requirements](#requirements)
 - [Step 1 — Install Rust and Git](#step-1--install-rust-and-git)
 - [Step 2 — Get the source](#step-2--get-the-source)
@@ -27,6 +28,30 @@ any other distribution with a recent Rust toolchain).
 - [Running Kalk](#running-kalk)
 - [Data locations](#data-locations)
 - [Uninstall](#uninstall)
+
+---
+
+## Ready-made binary
+
+Each [release](https://github.com/yfloress/Kalk/releases) carries a binary for
+Linux (x86_64, any distribution) and one for Macs with an Apple chip. With them
+you need neither Rust nor Git:
+
+```bash
+curl -fLO https://github.com/yfloress/Kalk/releases/latest/download/kalk-linux-x86_64.tar.gz
+curl -fLO https://github.com/yfloress/Kalk/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+tar xzf kalk-linux-x86_64.tar.gz
+cd kalk-linux-x86_64
+./install.sh --user
+```
+
+On a Mac, use `kalk-macos-aarch64` and `shasum -a 256` instead of `sha256sum`.
+The binary is not signed with an Apple account: downloaded with `curl` it opens
+normally, but from a browser macOS blocks it until you run
+`xattr -d com.apple.quarantine kalk` in its folder.
+
+To update, repeat the steps. The rest of this guide is for building from source.
 
 ---
 
