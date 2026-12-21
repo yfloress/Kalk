@@ -1,0 +1,372 @@
+{
+ "schema_version": 2,
+ "semesters": [
+  {
+   "id": "00000000-0000-0000-0000-000000000001",
+   "name": "2025-2",
+   "order": 0,
+   "courses": [
+    {
+     "id": "00000000-0000-0000-0000-000000000005",
+     "name": "Álgebra Lineal",
+     "passing_grade": 55.0,
+     "credits": 5,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000002",
+       "name": "Certámenes",
+       "weight": 100.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000003",
+         "name": "Certamen 1",
+         "grade": 61.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000004",
+         "name": "Certamen 2",
+         "grade": 70.0,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000008",
+     "name": "Programación",
+     "passing_grade": 55.0,
+     "credits": 4,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000006",
+       "name": "Proyecto",
+       "weight": 100.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000007",
+         "name": "Versión final",
+         "grade": 82.0,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-0000-0000-000000000009",
+   "name": "2026-1",
+   "order": 1,
+   "courses": [
+    {
+     "id": "00000000-0000-0000-0000-00000000000d",
+     "name": "Estadística",
+     "passing_grade": 55.0,
+     "credits": 4,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-00000000000a",
+       "name": "Certámenes",
+       "weight": 100.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-00000000000b",
+         "name": "Certamen 1",
+         "grade": 74.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000000c",
+         "name": "Certamen 2",
+         "grade": 79.0,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-0000-0000-00000000000e",
+   "name": "2026-2",
+   "order": 2,
+   "courses": [
+    {
+     "id": "00000000-0000-0000-0000-000000000017",
+     "name": "Cálculo III",
+     "passing_grade": 55.0,
+     "credits": 5,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-00000000000f",
+       "name": "Certámenes",
+       "weight": 70.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000010",
+         "name": "Certamen 1",
+         "grade": 62.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000011",
+         "name": "Certamen 2",
+         "grade": 48.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000012",
+         "name": "Certamen 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      },
+      {
+       "id": "00000000-0000-0000-0000-000000000013",
+       "name": "Controles",
+       "weight": 30.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000014",
+         "name": "Control 1",
+         "grade": 80.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000015",
+         "name": "Control 2",
+         "grade": 55.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000016",
+         "name": "Control 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {
+        "drop_lowest": 1
+       }
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000021",
+     "name": "Física II",
+     "passing_grade": 55.0,
+     "credits": 5,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000018",
+       "name": "Certámenes",
+       "weight": 60.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000019",
+         "name": "Certamen 1",
+         "grade": 35.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000001a",
+         "name": "Certamen 2",
+         "grade": 40.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000001b",
+         "name": "Certamen 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      },
+      {
+       "id": "00000000-0000-0000-0000-00000000001c",
+       "name": "Laboratorios",
+       "weight": 40.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-00000000001d",
+         "name": "Lab 1",
+         "grade": 71.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000001e",
+         "name": "Lab 2",
+         "grade": 72.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000001f",
+         "name": "Lab 3",
+         "grade": null,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000020",
+         "name": "Lab 4",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000029",
+     "name": "Estructuras de Datos",
+     "passing_grade": 55.0,
+     "credits": 4,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000022",
+       "name": "Tareas",
+       "weight": 40.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000023",
+         "name": "Tarea 1",
+         "grade": 85.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000024",
+         "name": "Tarea 2",
+         "grade": 78.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000025",
+         "name": "Tarea 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      },
+      {
+       "id": "00000000-0000-0000-0000-000000000026",
+       "name": "Proyecto",
+       "weight": 60.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000027",
+         "name": "Propuesta",
+         "grade": 88.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000028",
+         "name": "Versión final",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000030",
+     "name": "Lab. de Química",
+     "passing_grade": 55.0,
+     "credits": 2,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-00000000002a",
+       "name": "Pruebas",
+       "weight": 40.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-00000000002b",
+         "name": "Prueba 1",
+         "grade": 48.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000002c",
+         "name": "Prueba 2",
+         "grade": 44.0,
+         "weight": null
+        }
+       ],
+       "rules": {
+        "minimum_average": 51.0,
+        "on_minimum_not_met": "CapFinalGrade",
+        "cap_final_grade": 54.0
+       }
+      },
+      {
+       "id": "00000000-0000-0000-0000-00000000002d",
+       "name": "Informes",
+       "weight": 60.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-00000000002e",
+         "name": "Informe 1",
+         "grade": 95.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000002f",
+         "name": "Informe 2",
+         "grade": 91.0,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000035",
+     "name": "Filosofía",
+     "passing_grade": 55.0,
+     "credits": 3,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000031",
+       "name": "Ensayos",
+       "weight": 100.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000032",
+         "name": "Ensayo 1",
+         "grade": 95.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000033",
+         "name": "Ensayo 2",
+         "grade": 88.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000034",
+         "name": "Ensayo 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,372 @@
+{
+ "schema_version": 2,
+ "semesters": [
+  {
+   "id": "00000000-0000-0000-0000-000000000001",
+   "name": "Fall 2025",
+   "order": 0,
+   "courses": [
+    {
+     "id": "00000000-0000-0000-0000-000000000005",
+     "name": "Linear Algebra",
+     "passing_grade": 55.0,
+     "credits": 5,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000002",
+       "name": "Midterms",
+       "weight": 100.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000003",
+         "name": "Midterm 1",
+         "grade": 61.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000004",
+         "name": "Midterm 2",
+         "grade": 70.0,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000008",
+     "name": "Programming",
+     "passing_grade": 55.0,
+     "credits": 4,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000006",
+       "name": "Project",
+       "weight": 100.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000007",
+         "name": "Final version",
+         "grade": 82.0,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-0000-0000-000000000009",
+   "name": "Spring 2026",
+   "order": 1,
+   "courses": [
+    {
+     "id": "00000000-0000-0000-0000-00000000000d",
+     "name": "Statistics",
+     "passing_grade": 55.0,
+     "credits": 4,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-00000000000a",
+       "name": "Midterms",
+       "weight": 100.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-00000000000b",
+         "name": "Midterm 1",
+         "grade": 74.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000000c",
+         "name": "Midterm 2",
+         "grade": 79.0,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-0000-0000-00000000000e",
+   "name": "Fall 2026",
+   "order": 2,
+   "courses": [
+    {
+     "id": "00000000-0000-0000-0000-000000000017",
+     "name": "Calculus III",
+     "passing_grade": 55.0,
+     "credits": 5,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-00000000000f",
+       "name": "Midterms",
+       "weight": 70.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000010",
+         "name": "Midterm 1",
+         "grade": 62.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000011",
+         "name": "Midterm 2",
+         "grade": 48.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000012",
+         "name": "Midterm 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      },
+      {
+       "id": "00000000-0000-0000-0000-000000000013",
+       "name": "Quizzes",
+       "weight": 30.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000014",
+         "name": "Quiz 1",
+         "grade": 80.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000015",
+         "name": "Quiz 2",
+         "grade": 55.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000016",
+         "name": "Quiz 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {
+        "drop_lowest": 1
+       }
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000021",
+     "name": "Physics II",
+     "passing_grade": 55.0,
+     "credits": 5,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000018",
+       "name": "Midterms",
+       "weight": 60.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000019",
+         "name": "Midterm 1",
+         "grade": 35.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000001a",
+         "name": "Midterm 2",
+         "grade": 40.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000001b",
+         "name": "Midterm 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      },
+      {
+       "id": "00000000-0000-0000-0000-00000000001c",
+       "name": "Labs",
+       "weight": 40.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-00000000001d",
+         "name": "Lab 1",
+         "grade": 71.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000001e",
+         "name": "Lab 2",
+         "grade": 72.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000001f",
+         "name": "Lab 3",
+         "grade": null,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000020",
+         "name": "Lab 4",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000029",
+     "name": "Data Structures",
+     "passing_grade": 55.0,
+     "credits": 4,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000022",
+       "name": "Homework",
+       "weight": 40.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000023",
+         "name": "Homework 1",
+         "grade": 85.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000024",
+         "name": "Homework 2",
+         "grade": 78.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000025",
+         "name": "Homework 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      },
+      {
+       "id": "00000000-0000-0000-0000-000000000026",
+       "name": "Project",
+       "weight": 60.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000027",
+         "name": "Proposal",
+         "grade": 88.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000028",
+         "name": "Final version",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000030",
+     "name": "Chemistry Lab",
+     "passing_grade": 55.0,
+     "credits": 2,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-00000000002a",
+       "name": "Tests",
+       "weight": 40.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-00000000002b",
+         "name": "Test 1",
+         "grade": 48.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000002c",
+         "name": "Test 2",
+         "grade": 44.0,
+         "weight": null
+        }
+       ],
+       "rules": {
+        "minimum_average": 51.0,
+        "on_minimum_not_met": "CapFinalGrade",
+        "cap_final_grade": 54.0
+       }
+      },
+      {
+       "id": "00000000-0000-0000-0000-00000000002d",
+       "name": "Reports",
+       "weight": 60.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-00000000002e",
+         "name": "Report 1",
+         "grade": 95.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-00000000002f",
+         "name": "Report 2",
+         "grade": 91.0,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-0000-0000-000000000035",
+     "name": "Philosophy",
+     "passing_grade": 55.0,
+     "credits": 3,
+     "categories": [
+      {
+       "id": "00000000-0000-0000-0000-000000000031",
+       "name": "Essays",
+       "weight": 100.0,
+       "evaluations": [
+        {
+         "id": "00000000-0000-0000-0000-000000000032",
+         "name": "Essay 1",
+         "grade": 95.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000033",
+         "name": "Essay 2",
+         "grade": 88.0,
+         "weight": null
+        },
+        {
+         "id": "00000000-0000-0000-0000-000000000034",
+         "name": "Essay 3",
+         "grade": null,
+         "weight": null
+        }
+       ],
+       "rules": {}
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
