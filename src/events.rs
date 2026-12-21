@@ -287,7 +287,9 @@ fn handle_main_keys(app: &mut App, key: KeyCode, modifiers: KeyModifiers) {
             app.start_edit_attendance()
         }
 
-        // Create new item
+        // Create new item. Without courses nothing else can be created, so the
+        // focus does not matter.
+        KeyCode::Char('n') if app.courses().is_empty() => app.start_new_course(),
         KeyCode::Char('n') => match app.focus {
             Focus::Courses => app.start_new_course(),
             Focus::Categories => {

@@ -58,9 +58,10 @@ pub struct Messages {
     pub evaluations: &'static str,
 
     // Course panel
-    pub select_course_to_view: &'static str,
-    pub select_category_to_view: &'static str,
-    pub select_course_first: &'static str,
+    pub empty_courses: &'static str,
+    pub empty_courses_detail: &'static str,
+    pub empty_categories: &'static str,
+    pub empty_evaluations: &'static str,
     pub no_grades_yet: &'static str,
     pub passed: &'static str,
     pub failed: &'static str,

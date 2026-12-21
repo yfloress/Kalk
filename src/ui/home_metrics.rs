@@ -19,8 +19,10 @@
 
 use super::course_summary::needed_scope;
 use super::helpers::{focused_border_style, truncate};
-use super::home::draw_wordmark;
+use super::home::draw_empty_semester;
 use super::theme::{Theme, theme};
+use super::transitions::Motion;
+use super::wordmark::{WORDMARK_HEIGHT, draw_wordmark};
 use crate::app::App;
 use crate::model::{
     Course, CourseOutcome, MAX_GRADE, NeededGradeStatus, SemesterMetrics, cumulative_average,
@@ -141,7 +143,7 @@ fn metric_columns(area: Rect, graph_width: usize, caption: &str) -> [Rect; 3] {
     [columns[0], columns[1], columns[2]]
 }
 
-pub(super) fn draw_metrics(frame: &mut Frame, app: &App, area: Rect) {
+pub(super) fn draw_metrics(frame: &mut Frame, app: &App, motion: &Motion, area: Rect) {
     let t = theme();
 
     let semester = app.current_semester();
@@ -157,7 +159,7 @@ pub(super) fn draw_metrics(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(block, area);
 
     if metrics.total_courses == 0 {
-        draw_wordmark(frame, app, inner);
+        draw_empty_semester(frame, app, motion, inner);
         return;
     }
 
@@ -183,7 +185,18 @@ pub(super) fn draw_metrics(frame: &mut Frame, app: &App, area: Rect) {
             Rect::new(rows[0].x, rows[0].y + i as u16, rows[0].width, 1),
         );
     }
-    draw_course_breakdown(frame, app, rows[1]);
+    let used = draw_course_breakdown(frame, app, rows[1]);
+
+    // A tall terminal leaves most of the pane empty; the wordmark takes that
+    // room, and only when it has air around it.
+    let rest = Rect {
+        y: rows[1].y + used,
+        height: rows[1].height - used,
+        ..rows[1]
+    };
+    if rest.height >= WORDMARK_HEIGHT + 4 {
+        draw_wordmark(frame, rest, motion.shine);
+    }
 }
 
 /// How readily a summary row gives up its space when the pane is short.
@@ -503,12 +516,13 @@ fn trend_row(app: &App, label: &'static str) -> SummaryRow {
 }
 
 /// Per-course rows: status accent, name, grade and a bar of the grade itself.
-fn draw_course_breakdown(frame: &mut Frame, app: &App, area: Rect) {
+/// Returns how many rows it took.
+fn draw_course_breakdown(frame: &mut Frame, app: &App, area: Rect) -> u16 {
     let m = app.messages();
     let t = theme();
 
     if area.height < 2 {
-        return;
+        return 0;
     }
 
     let name_w = app
@@ -586,7 +600,9 @@ fn draw_course_breakdown(frame: &mut Frame, app: &App, area: Rect) {
         )));
     }
 
+    let used = (lines.len() as u16).min(area.height);
     frame.render_widget(Paragraph::new(lines), area);
+    used
 }
 
 fn outcome_color(outcome: CourseOutcome) -> ratatui::style::Color {

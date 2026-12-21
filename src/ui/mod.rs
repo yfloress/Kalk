@@ -28,6 +28,7 @@ mod backup_popup;
 mod big_number;
 mod course_category_forms;
 mod course_summary;
+mod empty_state;
 mod eval_popups;
 mod form_view;
 mod help_popup;
@@ -45,6 +46,7 @@ mod surfaces;
 pub(crate) mod theme;
 mod transitions;
 mod welcome;
+mod wordmark;
 pub(crate) use help_popup::help_max_scroll;
 pub use transitions::{Motion, Transitions};
 
@@ -53,6 +55,7 @@ use crate::model::{Course, CourseOutcome, GlobalExamPolicy, MAX_GRADE, NeededGra
 use attendance_popup::draw_attendance_popup;
 use course_category_forms::{draw_category_popup, draw_course_popup};
 use course_summary::{draw_course_summary, summary_height};
+use empty_state::draw_empty_state;
 use eval_popups::{draw_bulk_add_popup, draw_evaluation_popup, draw_global_grade_popup};
 use help_popup::draw_help_popup;
 use helpers::{draw_scrollbar, focused_border_style, truncate};
@@ -67,10 +70,10 @@ pub(crate) use popups_import::import_preview_max_scroll;
 use popups_import::{draw_import_paste, draw_import_preview, draw_import_prompt};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Constraint, Layout, Margin, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, List, ListItem, ListState},
 };
 use settings_popup::draw_settings_popup;
 use theme::theme;
@@ -86,7 +89,7 @@ mod tests;
 /// it is empty and `app` is drawn as it is.
 pub fn draw(frame: &mut Frame, app: &App, motion: &Motion) {
     if matches!(app.screen, Screen::Welcome | Screen::WelcomeFonts) {
-        welcome::draw_welcome(frame, app, app.screen == Screen::WelcomeFonts);
+        welcome::draw_welcome(frame, app, motion, app.screen == Screen::WelcomeFonts);
         return;
     }
 
@@ -111,7 +114,7 @@ pub fn draw(frame: &mut Frame, app: &App, motion: &Motion) {
                 | Screen::ImportBackup
         )
     {
-        home::draw_home(frame, app);
+        home::draw_home(frame, app, motion);
         match &app.screen {
             Screen::EditingSemester { is_new } => draw_semester_popup(frame, app, *is_new),
             Screen::ConfirmDeleteSemester => draw_delete_semester_popup(frame, app),
@@ -337,6 +340,9 @@ fn draw_courses_panel(frame: &mut Frame, app: &App, area: Rect) {
     state.select(app.selected_course);
 
     frame.render_stateful_widget(list, area, &mut state);
+    if app.courses().is_empty() {
+        draw_empty_state(frame, area.inner(Margin::new(1, 1)), &[], &[]);
+    }
     // The state's offset is known only after rendering; the scrollbar then
     // marks how far into the course list the window sits.
     draw_scrollbar(
@@ -361,10 +367,14 @@ fn draw_categories_panel(frame: &mut Frame, app: &App, motion: &Motion, area: Re
             .borders(Borders::ALL)
             .border_type(t.border_type)
             .border_style(border_style);
-        let paragraph = Paragraph::new(m.select_course_to_view)
-            .block(block)
-            .wrap(Wrap { trim: true });
-        frame.render_widget(paragraph, area);
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        draw_empty_state(
+            frame,
+            inner,
+            &[m.empty_courses, m.empty_courses_detail],
+            &[("n", m.new), ("h", m.home_open)],
+        );
         return;
     };
 
@@ -611,6 +621,18 @@ fn draw_categories_panel(frame: &mut Frame, app: &App, motion: &Motion, area: Re
                 .add_modifier(Modifier::BOLD),
         )
         .highlight_symbol(ic.highlight);
+
+    if visible_count == 0 {
+        frame.render_widget(list, chunks[1]);
+        let key = if is_focused {
+            ("n", m.new_category)
+        } else {
+            ("l", m.categories)
+        };
+        let inner = chunks[1].inner(Margin::new(1, 1));
+        draw_empty_state(frame, inner, &[m.empty_categories], &[key]);
+        return;
+    }
 
     let mut state = ListState::default();
     state.select(app.selected_category);

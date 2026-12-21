@@ -31,9 +31,10 @@ pub const EN: Messages = Messages {
     evaluations: "Evaluations",
 
     // Course panel
-    select_course_to_view: "Select a course to view categories.",
-    select_category_to_view: "Select a category to view evaluations.",
-    select_course_first: "Select a course first.",
+    empty_courses: "Start with your first course",
+    empty_courses_detail: "From a template, from scratch or with AI",
+    empty_categories: "No categories in this course yet",
+    empty_evaluations: "No evaluations here yet",
     no_grades_yet: "No grades yet",
     passed: "PASSED",
     failed: "FAILED",

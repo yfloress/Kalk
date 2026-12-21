@@ -20,6 +20,7 @@
 //! Contains `draw_evaluations_panel` and `draw_footer`, split out from
 //! `ui/mod.rs` to keep file sizes under the ~600-line guideline.
 
+use super::empty_state::draw_empty_state;
 use super::helpers::{draw_scrollbar, fmt_grade, focused_border_style};
 use super::icons::icons;
 use super::keyhints::styled_keybindings;
@@ -28,7 +29,7 @@ use crate::app::{App, Focus, Screen};
 use crate::model::{GlobalExamPolicy, MAX_GRADE, NeededGradeStatus};
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap},
@@ -60,16 +61,9 @@ pub fn draw_evaluations_panel(frame: &mut Frame, app: &App, area: Rect) {
             .border_type(t.border_type)
             .border_style(border_style);
 
-        let message = if app.current_course().is_some() {
-            m.select_category_to_view
-        } else {
-            m.select_course_first
-        };
-
-        let paragraph = Paragraph::new(message)
-            .block(block)
-            .wrap(Wrap { trim: true });
-        frame.render_widget(paragraph, area);
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        draw_empty_state(frame, inner, &[], &[]);
         return;
     };
 
@@ -339,6 +333,19 @@ pub fn draw_evaluations_panel(frame: &mut Frame, app: &App, area: Rect) {
             .border_style(border_style),
     );
 
+    if category.evaluations.is_empty() {
+        frame.render_widget(table, chunks[1]);
+        let keys: &[(&str, &str)] = match app.focus {
+            Focus::Evaluations => &[("n", m.new_eval), ("Ctrl+N", m.bulk_add)],
+            Focus::Categories => &[("l", m.evaluations)],
+            Focus::Courses => &[],
+        };
+        // Below the borders and the header row.
+        let inner = chunks[1].inner(Margin::new(1, 2));
+        draw_empty_state(frame, inner, &[m.empty_evaluations], keys);
+        return;
+    }
+
     // Stateful rendering keeps the selected evaluation inside the viewport
     // when there are more rows than the panel can show. The per-row styles
     // above still own the highlight look; the state only tracks the offset.
@@ -515,10 +522,6 @@ fn draw_virtual_global_panel(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 // =============================================================================
-// Footer Helpers
-// =============================================================================
-
-// =============================================================================
 // Footer
 // =============================================================================
 
@@ -633,6 +636,17 @@ pub fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
             // Minimal footer: only the most common actions per focus.
             // Full keymap lives in the `?` help overlay so descriptions are
             // always readable here without falling back to compact mode.
+            Focus::Courses if app.courses().is_empty() => styled_keybindings(
+                &[
+                    ("q", m.quit),
+                    ("h", m.home_open),
+                    ("n", m.new),
+                    ("/", m.search_title),
+                    ("?", m.help_open),
+                ],
+                t,
+                available_width,
+            ),
             Focus::Courses => styled_keybindings(
                 &[
                     ("q", m.quit),

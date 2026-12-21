@@ -18,8 +18,9 @@
 //! Rendering-only motion, independent from saved application data.
 //!
 //! Each frame compares the state with the one drawn before, and what changed
-//! decides what moves. Nothing here moves at rest, and any key ends whatever
-//! is still running, so motion never stands between the user and the app.
+//! decides what moves. Any key ends whatever is still running, so motion never
+//! stands between the user and the app. At rest nothing moves but the light on
+//! the wordmark, which sleeps between one pass and the next.
 
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,12 @@ const GRADE_TRAVEL: Duration = Duration::from_millis(300);
 /// How long the points gained or lost stay on screen.
 const GAIN_SHOWN: Duration = Duration::from_millis(1800);
 
+/// How long the light takes to cross the wordmark, and how often it does.
+const SHINE: Duration = Duration::from_millis(1400);
+const SHINE_EVERY: Duration = Duration::from_secs(7);
+/// Frames of the light: slow enough not to need all of [`FRAME`]'s.
+const SHINE_FRAME: Duration = Duration::from_millis(33);
+
 /// Values that differ from the application state while something moves.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Motion {
@@ -45,6 +52,8 @@ pub struct Motion {
     pub grade: Option<f64>,
     /// Points the last change was worth.
     pub gain: Option<f64>,
+    /// How far the light has crossed the wordmark, from 0 to 1.
+    pub shine: Option<f64>,
 }
 
 /// What just happened, and so what to animate.
@@ -92,6 +101,7 @@ impl GradeChange {
         Motion {
             grade: Some(self.from + (self.to - self.from) * eased),
             gain: Some(self.to - self.from),
+            shine: None,
         }
     }
 }
@@ -110,6 +120,8 @@ pub struct Transitions {
     cues: Vec<Cue>,
     effects: Vec<(Effect, Rect)>,
     grade: Option<GradeChange>,
+    /// Time since the light last set off, while the wordmark is on screen.
+    shine: Option<Duration>,
 }
 
 impl Transitions {
@@ -133,12 +145,30 @@ impl Transitions {
             self.grade = None;
         }
 
+        self.shine = matches!(
+            app.screen,
+            Screen::Home | Screen::Welcome | Screen::WelcomeFonts
+        )
+        .then(|| {
+            self.shine
+                .map(|since| since + elapsed)
+                .filter(|since| *since < SHINE_EVERY)
+                .unwrap_or_default()
+        });
+
         self.notice(app);
         // The effects blend RGB colours, which the 256-colour palette lacks.
         if !app.animations || matches!(theme().text_primary, Color::Indexed(_)) {
             self.finish();
+            self.shine = None;
         }
-        self.grade.map(|c| c.motion()).unwrap_or_default()
+        Motion {
+            shine: self
+                .shine
+                .filter(|elapsed| *elapsed < SHINE)
+                .map(|elapsed| elapsed.as_secs_f64() / SHINE.as_secs_f64()),
+            ..self.grade.map(|c| c.motion()).unwrap_or_default()
+        }
     }
 
     /// Compare with what was last seen and queue a cue for each difference.
@@ -227,6 +257,7 @@ impl Transitions {
         self.cues.clear();
         self.effects.clear();
         self.grade = None;
+        self.shine = self.shine.map(|since| since.max(SHINE));
     }
 
     /// How long the next frame can wait for an event; `None` when nothing is
@@ -235,13 +266,21 @@ impl Transitions {
         if !self.effects.is_empty() {
             return Some(FRAME);
         }
-        self.grade.map(|change| {
+        let grade = self.grade.map(|change| {
             if change.elapsed < GRADE_TRAVEL {
                 FRAME
             } else {
                 GAIN_SHOWN.saturating_sub(change.elapsed)
             }
-        })
+        });
+        let shine = self.shine.map(|since| {
+            if since < SHINE {
+                SHINE_FRAME
+            } else {
+                SHINE_EVERY.saturating_sub(since)
+            }
+        });
+        grade.into_iter().chain(shine).min()
     }
 }
 
@@ -427,12 +466,36 @@ mod tests {
     }
 
     #[test]
+    fn the_light_crosses_the_wordmark_and_sleeps_until_the_next_pass() {
+        if !palette_has_motion() {
+            return;
+        }
+        let mut stage = Stage::new();
+        stage.app.screen = Screen::Home;
+        assert_eq!(stage.frame(5_000).shine, Some(0.0));
+        assert_eq!(stage.frame(700).shine, Some(0.5));
+
+        // A key ends this pass; the next one still comes.
+        stage.transitions.finish();
+        assert_eq!(stage.frame(0).shine, None);
+        let wait = stage.transitions.next_frame_in().unwrap();
+        assert!(wait > Duration::from_secs(5), "{wait:?}");
+        assert_eq!(stage.frame(wait.as_millis() as u64).shine, Some(0.0));
+
+        stage.app.screen = Screen::Main;
+        assert_eq!(stage.frame(0).shine, None);
+    }
+
+    #[test]
     fn turning_animations_off_stops_everything() {
         let mut stage = Stage::new();
         stage.app.animations = false;
         stage.app.screen = Screen::Help;
         stage.grade_second(90.0);
         assert!(stage.frame(0).grade.is_none());
+        assert_eq!(stage.transitions.next_frame_in(), None);
+        stage.app.screen = Screen::Home;
+        assert!(stage.frame(0).shine.is_none());
         assert_eq!(stage.transitions.next_frame_in(), None);
     }
 

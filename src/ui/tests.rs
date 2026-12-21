@@ -523,3 +523,56 @@ fn the_evaluation_form_fits_a_standard_terminal() {
         assert!(text.contains(expected), "{expected}\n{text}");
     }
 }
+
+#[test]
+fn an_empty_semester_says_how_to_start_from_any_panel() {
+    for language in [Language::English, Language::Spanish] {
+        let mut app = App {
+            language,
+            use_nerd_fonts: false,
+            ..Default::default()
+        };
+        for focus in [Focus::Courses, Focus::Categories, Focus::Evaluations] {
+            app.focus = focus;
+            for (width, height) in [(80, 24), (120, 60)] {
+                let text = screen_text(&app, width, height);
+                assert!(text.contains(app.messages().empty_courses), "{text}");
+                assert!(
+                    text.contains(&format!("[n] {}", app.messages().new)),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_categories_and_evaluations_offer_the_key_that_fills_them() {
+    let mut app = app_with_course(Language::Spanish);
+    app.courses_mut()[0].categories[0].evaluations.clear();
+    app.focus = Focus::Evaluations;
+    let text = screen_text(&app, 120, 34);
+    assert!(text.contains(app.messages().empty_evaluations), "{text}");
+    // Both keys keep their labels even in a narrow panel.
+    for label in [app.messages().new_eval, app.messages().bulk_add] {
+        assert!(text.contains(&format!("] {label}")), "{text}");
+    }
+
+    app.courses_mut()[0].categories.clear();
+    app.selected_category = None;
+    app.focus = Focus::Categories;
+    let text = screen_text(&app, 120, 34);
+    assert!(text.contains(app.messages().empty_categories), "{text}");
+    assert!(text.contains(&format!("[n] {}", app.messages().new_category)));
+}
+
+#[test]
+fn the_wordmark_fills_a_tall_dashboard_and_yields_on_a_short_one() {
+    let mut app = app_with_course(Language::English);
+    app.screen = Screen::Home;
+    let last_row = r"\|__| \|__|\|__|\|__|\|_______|\|__| \|__|";
+    assert!(screen_text(&app, 120, 50).contains(last_row));
+    let short = screen_text(&app, 80, 24);
+    assert!(!short.contains(last_row));
+    assert!(short.contains("Structural Mechanics"));
+}

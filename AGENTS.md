@@ -59,8 +59,9 @@ This repo follows a clean modular architecture with strict separation of concern
 - **Motion is render-only.** `ui/transitions.rs` compares each frame with the
   last and hands `draw` a `Motion`; it must never change `App` state, and it
   stays off when `App.animations` is false or the palette fell back to 256
-  colours. Nothing may move at rest: the main loop blocks until an event
-  unless `next_frame_in` asks for a frame, and any key ends what is running.
+  colours. The main loop blocks until an event unless `next_frame_in` asks for
+  a frame, and any key ends what is running. At rest only the light on the
+  wordmark may move, and it sleeps between passes: never redraw continuously.
 - **`Course::path_to_pass()` answers "what do I need".** The summary block
   renders it; `outcome()` stays the verdict on the grade as it is today.
 - **A number that cannot be read is rejected, never defaulted.** Forms read
