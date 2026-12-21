@@ -37,8 +37,8 @@ use super::transitions::Motion;
 use crate::app::{App, DetailRow, Focus};
 use crate::i18n::Messages;
 use crate::model::{
-    Course, CourseGradeResult, EvalViolation, FailedMinimum, GlobalExamPolicy, MAX_GRADE,
-    NeededGradeStatus, PathToPass,
+    Course, CourseGradeResult, EvalViolation, FailedMinimum, GlobalExamPolicy, PathToPass, Pending,
+    Plan,
 };
 
 /// Room before an evaluation's name, where the cursor goes.
@@ -170,8 +170,8 @@ struct Table<'a> {
     boxed: bool,
     name_width: usize,
     bar_width: usize,
-    /// Grade each pending evaluation should aim for.
-    target: Option<f64>,
+    /// What each pending evaluation should aim for.
+    plan: Option<Plan>,
 }
 
 impl<'a> Table<'a> {
@@ -186,8 +186,8 @@ impl<'a> Table<'a> {
             boxed,
             name_width: 0,
             bar_width: 0,
-            target: match course.path_to_pass() {
-                PathToPass::Reachable { grade, .. } => Some(grade),
+            plan: match course.path_to_pass() {
+                PathToPass::Reachable { plan, .. } | PathToPass::GlobalExam { plan } => Some(plan),
                 _ => None,
             },
         };
@@ -238,7 +238,7 @@ impl<'a> Table<'a> {
 
     fn category_color(&self, ci: usize) -> Color {
         let t = theme();
-        if self.failed_minimum(ci).is_some() {
+        if self.failed_minimum(ci).is_some_and(|f| !f.still_open) {
             return t.status_override;
         }
         match self.course.categories[ci].is_passing(self.course.passing_grade) {
@@ -271,8 +271,12 @@ impl<'a> Table<'a> {
             notes.push(vec![Span::styled(progress, muted)]);
         }
         if let Some(failed) = self.failed_minimum(ci) {
-            let text = format!("< {:.0} {}", failed.required, self.m.minimum_not_met);
-            notes.push(vec![Span::styled(text, warning)]);
+            notes.push(vec![if failed.still_open {
+                Span::styled(format!("{} {:.0}", self.m.minimum, failed.required), muted)
+            } else {
+                let text = format!("< {:.0} {}", failed.required, self.m.minimum_not_met);
+                Span::styled(text, warning)
+            }]);
         }
         if let Some(violation) = self.violation(ci) {
             let text = format!("{} {:.0}", self.m.eval_minimum, violation.required);
@@ -429,20 +433,25 @@ impl<'a> Table<'a> {
         ];
         if self.bar_width > 0 {
             spans.push(Span::raw("  "));
-            spans.extend(self.evaluation_bar(evaluation.grade, color).spans);
+            spans.extend(self.evaluation_bar(ci, ei, color).spans);
         }
         spans.extend(self.evaluation_notes(ci, ei));
         self.enclose(["\u{2502}", "\u{2502}"], spans, selected)
     }
 
+    /// The grade a pending evaluation should aim for: zero when the course
+    /// passes without it, `None` when nothing is asked of it.
+    fn target(&self, ci: usize, ei: usize) -> Option<f64> {
+        self.plan.as_ref()?.grade_for(Pending::Evaluation(ci, ei))
+    }
+
     /// The grade on a thin scale; for a pending evaluation, what to aim for.
-    fn evaluation_bar(&self, grade: Option<f64>, color: Color) -> Line<'static> {
+    fn evaluation_bar(&self, ci: usize, ei: usize, color: Color) -> Line<'static> {
+        let grade = self.course.categories[ci].evaluations[ei].grade;
         let shown = grade.unwrap_or(0.0);
         let goal = self.course.passing_grade;
         let mut bar = scale(shown, goal, shown, color, THIN, self.bar_width);
-        if grade.is_none()
-            && let Some(target) = self.target
-        {
+        if let Some(target) = self.target(ci, ei).filter(|target| *target > 0.0) {
             mark_target(&mut bar, target, theme().status_target);
         }
         bar
@@ -479,7 +488,12 @@ impl<'a> Table<'a> {
                 Style::default().fg(t.weight_label),
             ));
         }
-        if self.is_dropped(ci, ei) {
+        if self.target(ci, ei) == Some(0.0) {
+            notes.push(Span::styled(
+                format!("  {}", self.m.not_needed),
+                Style::default().fg(t.text_muted),
+            ));
+        } else if self.is_dropped(ci, ei) {
             notes.push(Span::styled(
                 format!("  {}{}", self.ic.dropped, self.m.dropped),
                 Style::default().fg(t.text_muted),
@@ -496,7 +510,6 @@ impl<'a> Table<'a> {
     fn global_exam(&self, selected: bool) -> Line<'static> {
         let t = theme();
         let m = self.m;
-        let needed = self.course.needed_global_grade();
         let (color, note) = match self.result.grade_after_global {
             Some(after) => {
                 let (color, verdict) = if self.course.is_passing_grade(after) {
@@ -507,16 +520,14 @@ impl<'a> Table<'a> {
                 let after = Course::round_grade(after);
                 (color, format!("{} {after:.0} {verdict}", m.global_result))
             }
-            None => match (needed.status, needed.value) {
-                (NeededGradeStatus::Warning, Some(value)) => {
-                    (t.status_override, format!("{} {:.0}", m.need, value.ceil()))
-                }
-                (NeededGradeStatus::Failure, Some(value)) if value > MAX_GRADE => {
-                    (t.status_fail, m.need_grade_impossible.to_string())
-                }
-                (NeededGradeStatus::Failure, _) => (t.status_fail, m.cannot_pass.to_string()),
-                _ => (t.status_override, String::new()),
-            },
+            None => {
+                let needed = self
+                    .plan
+                    .as_ref()
+                    .and_then(|plan| plan.grade_for(Pending::GlobalExam));
+                let note = needed.map(|grade| format!("{} {grade:.0}", m.need));
+                (t.status_override, note.unwrap_or_default())
+            }
         };
         let grade = self
             .course

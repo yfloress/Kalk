@@ -100,7 +100,7 @@ pub const EN: Messages = Messages {
     description: "Description",
     current_total: "Current total",
     will_save_categories: "Will save categories from",
-    need_to_pass: "Need to Pass",
+    need_to_pass: "To pass",
 
     // Template category names
     tpl_exam: "Exam",
@@ -143,13 +143,6 @@ pub const EN: Messages = Messages {
     unknown: "Unknown",
     empty_template_desc: "Empty template",
     template_suffix: "Template",
-    passing: "passing",
-    below_passing: "below passing",
-    need_grade_impossible: "impossible, max is 100",
-    need_grade_any: "already passing with any grade",
-    need_grade_in_eval: "in this eval to pass",
-    need_grade_in_each_open: "in each pending one",
-    need_grade_global_only: "Only the global exam can save the course",
 
     // Category rules labels
     advanced_rules: "Advanced Rules",
@@ -211,7 +204,6 @@ pub const EN: Messages = Messages {
     global_exam_weight: "Global Weight % (e.g. 30)",
     global_min_grade: "Min Grade for Global",
     global_grade: "Global Grade",
-    global_needed: "Need in global",
     global_result: "After global",
     global_no_policy: "No global available",
 
@@ -462,6 +454,12 @@ next to an action that names it:
     help_jump_category: "Previous / next category",
     eval_minimum: "each at least",
     list_start: "start",
+    in_the_rest: "in the rest",
+    in_the_undefined: "in what is not set up yet",
+    in_each_open_and_global: "in each pending one and the global",
+    not_needed: "not needed",
+    with_grade: "With",
+    minimum: "min.",
     metric_goal: "Goal",
     path_secured: "Passing even with zeros ahead",
     effort_on_track: "On track",

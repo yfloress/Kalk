@@ -663,3 +663,71 @@ fn categories_are_boxed_only_while_the_whole_course_fits() {
     assert!(!long.contains("\u{256d}\u{2500} Exams"), "{long}");
     assert!(long.contains("Exams 100% \u{2500}"), "{long}");
 }
+
+#[test]
+fn a_semester_average_reads_the_same_everywhere_on_home() {
+    // 76.5 rounds up like any grade; formatting alone would round it to even.
+    let mut app = app_with_course(Language::English);
+    let mut category = Category::new("Exams".to_string(), 100.0);
+    category.evaluations = vec![
+        Evaluation::with_grade("One".to_string(), 74.0),
+        Evaluation::with_grade("Two".to_string(), 79.0),
+    ];
+    app.courses_mut()[0].categories = vec![category];
+    app.semesters.push(app.semesters[0].clone());
+    app.screen = Screen::Home;
+    let text = screen_text(&app, 120, 50);
+    assert!(text.contains("77"), "{text}");
+    assert!(!text.contains("76 "), "{text}");
+}
+
+#[test]
+fn the_grade_form_says_what_the_typed_grade_would_leave_to_do() {
+    let mut app = app_with_course(Language::English);
+    app.courses_mut()[0].categories[0]
+        .evaluations
+        .push(Evaluation::new("Retake".to_string()));
+    app.selected_evaluation = Some(1);
+    app.focus = Focus::Evaluations;
+    app.start_edit_evaluation();
+    // 40 graded out of three: (163.5 - 40) / 2 on each of the other two.
+    let ask = |app: &App| screen_text(app, 80, 24);
+    assert!(
+        ask(&app).contains("Need 62 in each pending one"),
+        "{}",
+        ask(&app)
+    );
+    app.edit_grade = "80".into();
+    assert!(
+        ask(&app).contains("With 80: need 44 in Retake"),
+        "{}",
+        ask(&app)
+    );
+    app.edit_grade = "5".into();
+    assert!(ask(&app).contains("With 5: cannot pass"), "{}", ask(&app));
+    app.edit_grade = "8.0.".into();
+    assert!(
+        ask(&app).contains(app.messages().percent_invalid),
+        "{}",
+        ask(&app)
+    );
+}
+
+#[test]
+fn a_category_with_a_minimum_is_asked_for_apart_from_the_rest() {
+    let mut app = app_with_course(Language::English);
+    let mut quizzes = Category::new("Quizzes".to_string(), 40.0);
+    quizzes.evaluations = vec![
+        Evaluation::with_grade("Q1".to_string(), 40.0),
+        Evaluation::new("Q2".to_string()),
+        Evaluation::new("Q3".to_string()),
+    ];
+    quizzes.rules.minimum_average = Some(60.0);
+    quizzes.rules.on_minimum_not_met = crate::model::MinimumNotMetAction::FailCourse;
+    let course = &mut app.courses_mut()[0];
+    course.categories[0].weight = 60.0;
+    course.categories.push(quizzes);
+    let text = screen_text(&app, 120, 40);
+    assert!(text.contains("Need in Quizzes"), "{text}");
+    assert!(text.contains(app.messages().in_the_rest), "{text}");
+}

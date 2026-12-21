@@ -26,7 +26,8 @@ use ratatui::{
     widgets::{Bar, BarChart, BarGroup, Block, Borders, Paragraph},
 };
 
-use super::course_summary::{draw_number, joined, needed_scope, path_color};
+use super::answer::{Answer, path_color};
+use super::course_summary::{draw_number, joined};
 use super::helpers::{fmt_grade, focused_border_style, truncate};
 use super::home::draw_empty_semester;
 use super::owl::{Mood, OWL_HEIGHT, OWL_WIDTH, draw_owl};
@@ -43,6 +44,8 @@ const CONTENT_MAX_WIDTH: u16 = 96;
 /// The headline, its digits and the figures under them.
 const HEADLINE_ROWS: u16 = 4;
 const NAME_MAX: usize = 24;
+/// Least room in which what a course takes still says something.
+const NEED_MIN: usize = 12;
 const BAR_WIDTH: std::ops::RangeInclusive<usize> = 10..=32;
 /// Rows of the semester chart: its title, the bars, and their names.
 const CHART_ROWS: u16 = 8;
@@ -244,9 +247,10 @@ fn draw_courses(frame: &mut Frame, app: &App, courses: &[&Course], area: Rect) -
     let width = usize::from(area.width);
     let longest = |texts: &mut dyn Iterator<Item = usize>| texts.max().unwrap_or(0);
     let name_width = longest(&mut courses.iter().map(|c| c.name.chars().count())).min(NAME_MAX);
-    let need_width = longest(&mut needs.iter().map(|n| n.chars().count()));
     // Accent, name, grade; then what fits, the most telling first.
     let mut room = width.saturating_sub(2 + name_width + 5);
+    let need_width = longest(&mut needs.iter().map(|n| n.chars().count()))
+        .min(room.saturating_sub(2).max(NEED_MIN));
     let mut take = |wanted: usize| {
         let fits = room >= wanted;
         if fits {
@@ -315,7 +319,10 @@ fn draw_courses(frame: &mut Frame, app: &App, courses: &[&Course], area: Rect) -
             spans.push(Span::raw(" "));
         }
         if has_need {
-            spans.push(Span::styled(format!("  {need}"), tint));
+            spans.push(Span::styled(
+                format!("  {}", truncate(&need, need_width)),
+                tint,
+            ));
         }
         lines.push(Line::from(spans));
     }
@@ -335,15 +342,10 @@ fn what_it_takes(course: &Course, path: &PathToPass, m: &Messages) -> String {
     match path {
         PathToPass::NoEvaluations => m.no_evaluations.to_string(),
         PathToPass::Secured => m.word_secured.to_string(),
-        PathToPass::Reachable { grade, open, .. } => {
-            let scope = truncate(&needed_scope(course, *open, m), 20);
-            format!("{:.0} {scope}", grade.ceil())
-        }
-        PathToPass::GlobalExam { grade: Some(grade) } => {
-            format!("{:.0} {}", grade.ceil(), m.in_the_global)
-        }
-        PathToPass::GlobalExam { grade: None } => m.global_exam.to_string(),
         PathToPass::OutOfReach => m.metric_lost.to_string(),
+        PathToPass::Reachable { .. } | PathToPass::GlobalExam { .. } => {
+            Answer::new(course, path, m).short()
+        }
     }
 }
 
@@ -376,7 +378,7 @@ fn draw_chart(frame: &mut Frame, app: &App, area: Rect) -> bool {
                 t.border_unfocused
             };
             let name = truncate(&app.semesters[i].name, CHART_BAR_WIDTH.into());
-            Bar::with_label(name, average.round() as u64)
+            Bar::with_label(name, Course::round_grade(average) as u64)
                 .style(Style::default().fg(color))
                 .value_style(
                     Style::default()

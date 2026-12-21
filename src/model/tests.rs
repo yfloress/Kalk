@@ -17,6 +17,126 @@
 
 use super::*;
 
+// =============================================================================
+// Asking about one grade at a time
+// =============================================================================
+
+/// What a test expects of a needed grade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NeededGradeStatus {
+    /// Nothing is needed any more.
+    Success,
+    /// Out of reach.
+    Failure,
+    /// A specific, achievable grade.
+    Warning,
+    /// Nothing to ask.
+    Info,
+    /// Only the global exam can do it.
+    GlobalOnly,
+}
+
+#[derive(Debug)]
+struct NeededGrade {
+    value: Option<f64>,
+    status: NeededGradeStatus,
+    spread_over: usize,
+}
+
+impl NeededGrade {
+    fn new(status: NeededGradeStatus, value: Option<f64>) -> Self {
+        Self {
+            value,
+            status,
+            spread_over: 1,
+        }
+    }
+
+    fn of(course: &Course) -> Self {
+        use NeededGradeStatus::*;
+        match course.path_to_pass() {
+            PathToPass::NoEvaluations => Self::new(Info, None),
+            PathToPass::Secured => Self::new(Success, Some(0.0)),
+            PathToPass::Reachable { plan, .. } => {
+                let hardest = plan.needs().iter().map(|n| n.grade).fold(0.0, f64::max);
+                Self {
+                    spread_over: plan.needs().len(),
+                    ..Self::new(Warning, Some(hardest))
+                }
+            }
+            PathToPass::GlobalExam { .. } => Self::new(GlobalOnly, None),
+            PathToPass::OutOfReach => Self::new(Failure, None),
+        }
+    }
+}
+
+/// Narrow questions, answered by the solver behind the whole plan.
+trait Asks {
+    fn needed_grade_for_evaluation(&self, ci: usize, ei: usize, ignore: bool) -> NeededGrade;
+    fn needed_across_open(&self, target: Option<(usize, usize)>) -> NeededGrade;
+    fn needed_grade_ahead(&self, ci: usize, ei: usize, ignore: bool) -> NeededGrade;
+    fn needed_global_grade(&self) -> NeededGrade;
+    fn is_unrecoverable(&self) -> bool;
+}
+
+impl Asks for Course {
+    /// With every other open evaluation left at zero.
+    fn needed_grade_for_evaluation(&self, ci: usize, ei: usize, ignore: bool) -> NeededGrade {
+        let mut course = self.clone();
+        for category in &mut course.categories {
+            for evaluation in &mut category.evaluations {
+                evaluation.grade.get_or_insert(0.0);
+            }
+        }
+        let grade = &mut course.categories[ci].evaluations[ei].grade;
+        if !ignore && let Some(grade) = self.categories[ci].evaluations[ei].grade {
+            return if self.is_passing_grade(grade) {
+                NeededGrade::new(NeededGradeStatus::Success, Some(grade))
+            } else {
+                NeededGrade::new(NeededGradeStatus::Failure, Some(grade))
+            };
+        }
+        *grade = None;
+        NeededGrade::of(&course)
+    }
+
+    fn needed_across_open(&self, target: Option<(usize, usize)>) -> NeededGrade {
+        let mut course = self.clone();
+        if let Some((ci, ei)) = target {
+            course.categories[ci].evaluations[ei].grade = None;
+        }
+        NeededGrade::of(&course)
+    }
+
+    /// Along with everything else still open.
+    fn needed_grade_ahead(&self, ci: usize, ei: usize, ignore: bool) -> NeededGrade {
+        if !ignore && self.categories[ci].evaluations[ei].grade.is_some() {
+            return self.needed_grade_for_evaluation(ci, ei, false);
+        }
+        self.needed_across_open(Some((ci, ei)))
+    }
+
+    fn is_unrecoverable(&self) -> bool {
+        self.path_to_pass() == PathToPass::OutOfReach
+    }
+
+    fn needed_global_grade(&self) -> NeededGrade {
+        use NeededGradeStatus::*;
+        if self.global_policy == GlobalExamPolicy::None {
+            return NeededGrade::new(Info, None);
+        }
+        if let Some(grade) = self.global_exam_grade {
+            let status = if self.passes() { Success } else { Failure };
+            return NeededGrade::new(status, Some(grade));
+        }
+        match self.needed_in_global() {
+            Some(0.0) => NeededGrade::new(Success, Some(0.0)),
+            Some(grade) => NeededGrade::new(Warning, Some(grade)),
+            None => NeededGrade::new(Failure, None),
+        }
+    }
+}
+
 // =========================================================================
 // Category averaging tests
 // =========================================================================
@@ -234,7 +354,7 @@ fn test_course_grade_normal() {
     course.categories.push(controls);
 
     // (60 * 80 / 100) + (80 * 20 / 100) = 48 + 16 = 64
-    assert!((course.current_grade().unwrap() - 64.0).abs() < 0.01);
+    assert!((course.final_grade().unwrap() - 64.0).abs() < 0.01);
 }
 
 #[test]
@@ -493,7 +613,6 @@ fn test_needed_grade_impossible() {
 
     let result = course.needed_grade_for_evaluation(0, 2, true);
     assert_eq!(result.status, NeededGradeStatus::Failure);
-    assert!(result.value.unwrap() > MAX_GRADE);
 }
 
 #[test]
@@ -652,10 +771,9 @@ fn test_needed_grade_binding_minimum_weighted_evaluations() {
 }
 
 #[test]
-fn test_needed_grade_minimum_above_passing_not_binding() {
-    // FinalEqualsAverage with a minimum ABOVE the passing grade is not a pass
-    // blocker (the capped average could still pass), so it must not inflate the
-    // needed grade. Locks the `min <= passing_grade` gate.
+fn test_needed_grade_minimum_above_passing_still_has_to_be_met() {
+    // An unmet minimum fails the course whatever the average, even one above
+    // the passing grade, so the grade asked for has to meet it.
     let mut course = Course::new("Math".to_string(), DEFAULT_PASSING_GRADE);
 
     let mut cat = Category::new("Tests".to_string(), 100.0);
@@ -666,13 +784,10 @@ fn test_needed_grade_minimum_above_passing_not_binding() {
     cat.evaluations.push(Evaluation::new("T2".to_string()));
     course.categories.push(cat);
 
-    // Weighted need is (54.5 - 30) / 0.5 = 49; the 70 minimum must NOT raise it.
+    // 49 would average 54.5, but only 80 brings the average to 70.
     let result = course.needed_grade_for_evaluation(0, 1, true);
     assert_eq!(result.status, NeededGradeStatus::Warning);
-    assert!(
-        result.value.unwrap() < 55.0,
-        "minimum above passing should not inflate the needed grade"
-    );
+    assert!((result.value.unwrap() - 80.0).abs() < 0.01);
 }
 
 #[test]
@@ -959,13 +1074,18 @@ fn test_needed_grade_zero_weight_category() {
     cat.evaluations.push(Evaluation::new("B1".to_string()));
     course.categories.push(cat);
 
+    let mut rest = Category::new("Tests".to_string(), 100.0);
+    rest.evaluations
+        .push(Evaluation::with_grade("T1".to_string(), 40.0));
+    course.categories.push(rest);
+
     // Zero weight → cannot affect outcome
     let result = course.needed_grade_for_evaluation(0, 0, true);
     assert_eq!(result.status, NeededGradeStatus::Failure);
 }
 
 #[test]
-fn test_needed_grade_geometric_returns_info() {
+fn test_needed_grade_with_a_geometric_mean() {
     let mut course = Course::new("Math".to_string(), DEFAULT_PASSING_GRADE);
 
     let mut cat = Category::new("Tests".to_string(), 100.0);
@@ -975,9 +1095,10 @@ fn test_needed_grade_geometric_returns_info() {
     cat.evaluations.push(Evaluation::new("T2".to_string()));
     course.categories.push(cat);
 
-    // Geometric mean → calculation not supported, should return Info
+    // sqrt(60 * x) = 54.5
     let result = course.needed_grade_for_evaluation(0, 1, true);
-    assert_eq!(result.status, NeededGradeStatus::Info);
+    assert_eq!(result.status, NeededGradeStatus::Warning);
+    assert!((result.value.unwrap() - 54.5 * 54.5 / 60.0).abs() < 0.01);
 }
 
 #[test]
@@ -993,21 +1114,6 @@ fn test_needed_grade_already_failing() {
     let result = course.needed_grade_for_evaluation(0, 0, false);
     assert_eq!(result.status, NeededGradeStatus::Failure);
     assert!((result.value.unwrap() - 30.0).abs() < 0.01);
-}
-
-#[test]
-fn test_needed_grade_invalid_indices() {
-    let mut course = Course::new("Math".to_string(), DEFAULT_PASSING_GRADE);
-    let cat = Category::new("Tests".to_string(), 100.0);
-    course.categories.push(cat);
-
-    // Invalid category index
-    let result = course.needed_grade_for_evaluation(5, 0, true);
-    assert_eq!(result.status, NeededGradeStatus::Failure);
-
-    // Invalid eval index
-    let result = course.needed_grade_for_evaluation(0, 5, true);
-    assert_eq!(result.status, NeededGradeStatus::Failure);
 }
 
 #[test]
@@ -1335,7 +1441,8 @@ fn test_compute_grade_per_eval_minimum_requires_global() {
     assert!(!result.needs_global);
     assert_eq!(result.overridden_by, Some("Certs".to_string()));
     // Category average: (70+40)/2 = 55
-    assert!((result.grade - 55.0).abs() < 0.01);
+    // It averages 55, but the broken rule fails the course by a point.
+    assert!((result.grade - 54.0).abs() < 0.01);
 }
 
 #[test]
@@ -1408,43 +1515,6 @@ fn test_auto_balance_weights_empty_course() {
 // effective_grades_excluding with drop_lowest
 // =========================================================================
 
-#[test]
-fn test_effective_grades_excluding_with_drop_lowest() {
-    let mut cat = Category::new("Tests".to_string(), 100.0);
-    cat.rules.drop_lowest = 1;
-    cat.evaluations
-        .push(Evaluation::with_grade("T1".to_string(), 80.0));
-    cat.evaluations
-        .push(Evaluation::with_grade("T2".to_string(), 20.0));
-    cat.evaluations.push(Evaluation::new("T3".to_string())); // eval_idx=2, the target
-
-    // Solving for eval 2: the others are [80, 20]; the target is assumed to
-    // survive drop_lowest, so the lowest *other* (20) is dropped, leaving [80].
-    // count includes the target's own slot (1 + 1 = 2).
-    let (grades, count) = cat.effective_grades_excluding(2);
-    assert_eq!(count, 2);
-    assert_eq!(grades, vec![80.0]);
-}
-
-#[test]
-fn test_effective_grades_excluding_target_not_dropped() {
-    let mut cat = Category::new("Tests".to_string(), 100.0);
-    cat.rules.drop_lowest = 1;
-    // All high grades except eval 0 which we set to 0
-    cat.evaluations
-        .push(Evaluation::with_grade("T1".to_string(), 90.0)); // will be set to 0
-    cat.evaluations
-        .push(Evaluation::with_grade("T2".to_string(), 70.0));
-    cat.evaluations
-        .push(Evaluation::with_grade("T3".to_string(), 80.0));
-
-    // Solving for eval 0: the others are [70, 80]; dropping their lowest (70)
-    // leaves [80], plus the target's own slot -> count 2.
-    let (grades, count) = cat.effective_grades_excluding(0);
-    assert_eq!(count, 2);
-    assert_eq!(grades, vec![80.0]);
-}
-
 // =========================================================================
 // Drop lowest boundary: 2 evals with drop=1
 // =========================================================================
@@ -1510,7 +1580,7 @@ fn test_round_before_weighting_geometric() {
 #[test]
 fn test_current_grade_no_evaluations() {
     let course = Course::new("Math".to_string(), DEFAULT_PASSING_GRADE);
-    assert!(course.current_grade().is_none());
+    assert!(course.final_grade().is_none());
 }
 
 #[test]
@@ -1521,7 +1591,7 @@ fn test_current_grade_empty_categories() {
         .push(Category::new("A".to_string(), 100.0));
 
     // Category exists but has no evaluations
-    assert!(course.current_grade().is_none());
+    assert!(course.final_grade().is_none());
 }
 
 #[test]
@@ -1533,7 +1603,7 @@ fn test_current_grade_all_ungraded() {
     course.categories.push(cat);
 
     // Has evaluations but all ungraded → treated as 0
-    let grade = course.current_grade().unwrap();
+    let grade = course.final_grade().unwrap();
     assert!((grade - 0.0).abs() < 0.01);
 }
 
@@ -2137,7 +2207,6 @@ fn test_needed_global_weighted_impossible() {
 
     let needed = course.needed_global_grade();
     assert_eq!(needed.status, NeededGradeStatus::Failure);
-    assert!(needed.value.unwrap() > 100.0);
 }
 
 #[test]
@@ -2156,16 +2225,16 @@ fn test_needed_global_weighted_already_passing() {
 
 #[test]
 fn test_needed_global_replaces_worst() {
-    // Certamenes: [30, 70, 80] → avg=60, Controles: [50] → avg=50
-    // Semester = 60*0.7 + 50*0.3 = 42 + 15 = 57
-    // Replace worst (30) with X → new avg = (X + 70 + 80)/3
+    // Certamenes: [10, 70, 80] → avg=53.3, Controles: [50] → avg=50
+    // Semester = 53.3*0.7 + 50*0.3 = 37.3 + 15 = 52.3, short of passing
+    // Replace worst (10) with X → new avg = (X + 70 + 80)/3
     // new_contribution_certs = ((X+150)/3) * 70/100
     // total = ((X+150)/3)*0.7 + 15 >= 54.5
     // ((X+150)/3)*0.7 >= 39.5
     // (X+150)/3 >= 56.43
     // X+150 >= 169.29
     // X >= 19.29
-    let mut course = make_global_test_course(&[30.0, 70.0, 80.0], &[50.0]);
+    let mut course = make_global_test_course(&[10.0, 70.0, 80.0], &[50.0]);
     course.global_policy = GlobalExamPolicy::ReplacesWorstGrade;
     course.global_target_category = Some(0);
 
@@ -2791,7 +2860,7 @@ fn test_weighted_evals_course_grade() {
     );
 
     course.categories = vec![controles, proyecto, tarea];
-    let grade = course.current_grade().unwrap();
+    let grade = course.final_grade().unwrap();
     assert!((grade - 76.5).abs() < 0.1, "Expected ~76.5, got {grade}");
 }
 
@@ -3739,14 +3808,14 @@ fn test_needed_across_open_points_to_the_global_when_only_it_can_save() {
 }
 
 #[test]
-fn test_needed_across_open_has_nothing_to_say_when_all_is_graded() {
+fn test_needed_across_open_asks_for_nothing_when_all_is_graded() {
     let mut course = four_quizzes_first_at_40();
     for e in &mut course.categories[0].evaluations {
         e.grade = Some(70.0);
     }
     assert_eq!(
         course.needed_across_open(None).status,
-        NeededGradeStatus::Info
+        NeededGradeStatus::Success
     );
 }
 
@@ -3800,8 +3869,8 @@ fn test_path_to_pass_without_evaluations_or_with_a_secured_course() {
 fn test_path_to_pass_grades_the_effort_against_the_passing_grade() {
     let effort_after =
         |grade: f64| match course_with_evaluations("C", &[Some(grade), None]).path_to_pass() {
-            PathToPass::Reachable { open, effort, .. } => {
-                assert_eq!(open, 1);
+            PathToPass::Reachable { plan, effort } => {
+                assert_eq!(plan.needs().len(), 1);
                 effort
             }
             other => panic!("{grade}: {other:?}"),
@@ -3816,21 +3885,24 @@ fn test_path_to_pass_is_out_of_reach_only_without_a_global_to_save_it() {
     let mut course = course_with_evaluations("C", &[Some(5.0), None]);
     assert_eq!(course.path_to_pass(), PathToPass::OutOfReach);
 
-    // With an evaluation still open, what the global asks for is not settled.
+    // With an evaluation still open, the effort is shared with the global:
+    // (5 + x) / 2 * 0.5 + x * 0.5 = 54.5
     course.global_policy = GlobalExamPolicy::Weighted {
         semester_weight: 0.5,
         global_weight: 0.5,
     };
-    assert_eq!(
-        course.path_to_pass(),
-        PathToPass::GlobalExam { grade: None }
-    );
+    let global_plan = |course: &Course| match course.path_to_pass() {
+        PathToPass::GlobalExam { plan } => plan,
+        other => panic!("{other:?}"),
+    };
+    let shared = global_plan(&course);
+    assert_eq!(shared.needs().len(), 2);
+    assert_eq!(shared.grade_for(Pending::GlobalExam), Some(71.0));
 
     course.categories[0].evaluations[1].grade = Some(45.0);
-    match course.path_to_pass() {
-        PathToPass::GlobalExam { grade: Some(grade) } => assert!((grade - 84.0).abs() < 0.01),
-        other => panic!("{other:?}"),
-    }
+    let alone = global_plan(&course);
+    assert_eq!(alone.needs().len(), 1);
+    assert_eq!(alone.grade_for(Pending::GlobalExam), Some(84.0));
 }
 
 #[test]
@@ -3874,9 +3946,9 @@ fn test_a_course_still_being_set_up_is_not_declared_lost() {
         assert!((course.best_case_grade().unwrap() - 76.0).abs() < 0.01);
         match course.path_to_pass() {
             // (54.5 - 6) / 0.7
-            PathToPass::Reachable { grade, open, .. } => {
-                assert!((grade - 69.2857).abs() < 0.001, "{grade}");
-                assert_eq!(open, 1);
+            PathToPass::Reachable { plan, .. } => {
+                assert_eq!(plan.hardest(), 70.0);
+                assert_eq!(plan.needs().len(), 1);
             }
             other => panic!("{other:?}"),
         }

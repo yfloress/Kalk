@@ -33,6 +33,7 @@ pub mod import;
 mod import_wizard;
 mod input;
 mod numbers;
+mod preview;
 mod search;
 mod semesters;
 mod share;
@@ -48,7 +49,7 @@ pub use status::StatusSeverity;
 use crate::i18n::{Language, Messages};
 use crate::model::{
     AttendanceAction, AveragingMethod, Category, Course, CourseTemplate, Evaluation,
-    GlobalExamPolicy, MinimumNotMetAction, NeededGradeStatus, Semester,
+    GlobalExamPolicy, MinimumNotMetAction, PathToPass, Semester,
 };
 use crate::persistence;
 use crate::templates;
@@ -544,30 +545,15 @@ impl App {
     }
 
     /// Whether the current course should display a virtual "Global" category
-    /// at the end of the category list.  True when the course needs a global
-    /// exam and it is still possible to pass (or the global grade has already
-    /// been entered).
+    /// at the end of the category list: once the global exam is the way to
+    /// pass, or has been taken. Before that there are other grades to earn,
+    /// and asking for one here would count them all as zero.
     pub fn shows_virtual_global(&self) -> bool {
-        let Some(course) = self.current_course() else {
-            return false;
-        };
-        if course.global_policy == GlobalExamPolicy::None {
-            return false;
-        }
-        let result = course.compute_grade();
-        if !result.needs_global {
-            return false;
-        }
-        // If a global grade was already entered, always show the row so the
-        // user can see / edit it.
-        if course.global_exam_grade.is_some() {
-            return true;
-        }
-        // Otherwise show only when it is still possible to pass.
-        !matches!(
-            course.needed_global_grade().status,
-            NeededGradeStatus::Failure
-        )
+        self.current_course().is_some_and(|course| {
+            course.global_policy != GlobalExamPolicy::None
+                && (course.global_exam_grade.is_some()
+                    || matches!(course.path_to_pass(), PathToPass::GlobalExam { .. }))
+        })
     }
 
     /// Whether the currently selected category index points to the virtual

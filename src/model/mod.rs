@@ -31,17 +31,19 @@
 mod attendance;
 mod category;
 mod global;
-mod needed;
 mod outlook;
+mod plan;
 mod semester;
 
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod tests;
 
 pub use attendance::{Attendance, AttendanceAction};
 pub use category::{AveragingMethod, Category, CategoryRules, MinimumNotMetAction};
-pub use needed::{NeededGrade, NeededGradeStatus};
 pub use outlook::{Effort, PathToPass};
+pub use plan::{Need, Pending, Plan};
 pub use semester::{Semester, SemesterMetrics, cumulative_average};
 
 use serde::{Deserialize, Serialize};
@@ -241,6 +243,10 @@ pub struct FailedMinimum {
     /// True when this entry was created from a per-evaluation minimum
     /// violation rather than a category-level minimum average failure.
     pub from_per_eval: bool,
+    /// True while the grades still to come could meet the minimum. It keeps
+    /// the course from passing, but its consequence waits: telling a student
+    /// they have a 0 when half the quizzes are ahead would be false.
+    pub still_open: bool,
 }
 
 /// A category with individual evaluation violations.
@@ -339,18 +345,6 @@ impl Course {
     // Grade Calculation
     // =========================================================================
 
-    /// Calculate the current weighted grade based on all evaluations,
-    /// applying category rules (minimums, drop lowest, etc.).
-    /// Returns None if there are no categories with evaluations.
-    pub fn current_grade(&self) -> Option<f64> {
-        if !self.has_evaluations() {
-            return None;
-        }
-
-        let result = self.compute_grade();
-        Some(result.grade)
-    }
-
     /// Compute the full grade result with all rule checks.
     pub fn compute_grade(&self) -> CourseGradeResult {
         let mut result = self.compute_grade_uncapped();
@@ -376,6 +370,7 @@ impl Course {
         let mut ceiling: Option<f64> = None;
         for failure in &result.failed_minimums {
             if failure.action == MinimumNotMetAction::CapFinalGrade
+                && !failure.still_open
                 && let Some(cap) = self
                     .categories
                     .get(failure.category_idx)
@@ -428,6 +423,7 @@ impl Course {
                     required: min_avg,
                     action: cat.rules.on_minimum_not_met,
                     from_per_eval: false,
+                    still_open: cat.could_average(min_avg),
                 });
             }
 
@@ -449,6 +445,7 @@ impl Course {
                     required: cat.rules.minimum_per_evaluation.unwrap_or(0.0),
                     action: cat.rules.on_min_per_eval_not_met,
                     from_per_eval: true,
+                    still_open: false,
                 });
             }
 
@@ -462,6 +459,7 @@ impl Course {
                     required: cat.rules.minimum_one_eval.unwrap_or(0.0),
                     action: cat.rules.on_min_one_eval_not_met,
                     from_per_eval: false,
+                    still_open: cat.graded_count() < cat.evaluations.len(),
                 });
             }
         }
@@ -477,7 +475,7 @@ impl Course {
         // FailCourse takes highest priority — grade is 0, course is auto-failed
         let fail_course_failures: Vec<&FailedMinimum> = failed_minimums
             .iter()
-            .filter(|f| f.action == MinimumNotMetAction::FailCourse)
+            .filter(|f| f.action == MinimumNotMetAction::FailCourse && !f.still_open)
             .collect();
 
         if let Some(worst) = fail_course_failures.iter().min_by(|a, b| {
@@ -498,7 +496,7 @@ impl Course {
         // If any category with FinalEqualsAverage fails, use the worst one
         let final_equals_avg_failures: Vec<&FailedMinimum> = failed_minimums
             .iter()
-            .filter(|f| f.action == MinimumNotMetAction::FinalEqualsAverage)
+            .filter(|f| f.action == MinimumNotMetAction::FinalEqualsAverage && !f.still_open)
             .collect();
 
         if let Some(worst) = final_equals_avg_failures.iter().min_by(|a, b| {
@@ -507,7 +505,7 @@ impl Course {
                 .unwrap_or(std::cmp::Ordering::Equal)
         }) {
             return CourseGradeResult {
-                grade: worst.average,
+                grade: worst.average.min(self.highest_failing_grade()),
                 overridden_by: Some(worst.category_name.clone()),
                 needs_global: false,
                 failed_minimums,
@@ -519,7 +517,11 @@ impl Course {
         // Check for RequiresGlobal
         let requires_global_failures: Vec<&FailedMinimum> = failed_minimums
             .iter()
-            .filter(|f| f.action == MinimumNotMetAction::RequiresGlobal)
+            .filter(|f| {
+                f.action == MinimumNotMetAction::RequiresGlobal
+                    // Without a global exam it is a consequence like the rest.
+                    && !(f.still_open && self.global_policy == GlobalExamPolicy::None)
+            })
             .collect();
 
         if !requires_global_failures.is_empty() {
@@ -533,7 +535,7 @@ impl Course {
                         .unwrap_or(std::cmp::Ordering::Equal)
                 }) {
                     return CourseGradeResult {
-                        grade: worst.average,
+                        grade: worst.average.min(self.highest_failing_grade()),
                         overridden_by: Some(worst.category_name.clone()),
                         needs_global: false,
                         failed_minimums,
@@ -652,50 +654,46 @@ impl Course {
         Some(result.grade_after_global.unwrap_or(result.grade))
     }
 
+    /// Best grade of a failed course: a rule broken with a passing average
+    /// still fails, by a point.
+    fn highest_failing_grade(&self) -> f64 {
+        (self.passing_grade.ceil() - 1.0).max(MIN_GRADE)
+    }
+
+    /// Whether the course passes with its grades as they are, counting the
+    /// global exam only if it was needed and taken.
+    pub(super) fn passes(&self) -> bool {
+        let result = self.compute_grade();
+        let blocked = result.failed_minimums.iter().any(|f| match f.action {
+            MinimumNotMetAction::FailCourse | MinimumNotMetAction::FinalEqualsAverage => true,
+            // Otherwise what counts is how the exam goes.
+            MinimumNotMetAction::RequiresGlobal => self.global_policy == GlobalExamPolicy::None,
+            MinimumNotMetAction::CapFinalGrade => self.categories[f.category_idx]
+                .rules
+                .cap_final_grade
+                .is_some_and(|cap| !self.is_passing_grade(cap)),
+        });
+        let grade = if result.needs_global {
+            result.grade_after_global
+        } else {
+            Some(result.grade)
+        };
+        self.has_evaluations()
+            && !blocked
+            && grade.is_some_and(|grade| self.is_passing_grade(grade))
+    }
+
     /// The only place that decides whether a course passes. The UI renders
     /// this verdict, it must not re-derive it.
     pub fn outcome(&self) -> CourseOutcome {
         if !self.has_evaluations() {
-            return CourseOutcome::NoData;
-        }
-
-        let result = self.compute_grade();
-
-        if result.needs_global {
-            if let Some(after) = result.grade_after_global {
-                return if self.is_passing_grade(after) {
-                    CourseOutcome::Passing
-                } else {
-                    CourseOutcome::Failing
-                };
-            }
-
-            // Still winnable unless even a perfect global fails.
-            let impossible = self.global_policy != GlobalExamPolicy::None
-                && matches!(
-                    self.needed_global_grade().status,
-                    NeededGradeStatus::Failure
-                );
-
-            return if impossible {
-                CourseOutcome::Failing
-            } else {
-                CourseOutcome::PendingGlobal
-            };
-        }
-
-        // A CapFinalGrade failure is not a verdict of its own: the ceiling is
-        // already baked into the grade, so let the grade speak.
-        let has_rule_issues = result.overridden_by.is_some()
-            || result
-                .failed_minimums
-                .iter()
-                .any(|f| f.action != MinimumNotMetAction::CapFinalGrade);
-
-        if has_rule_issues || !self.is_passing_grade(result.grade) {
-            CourseOutcome::Failing
-        } else {
+            CourseOutcome::NoData
+        } else if self.passes() {
             CourseOutcome::Passing
+        } else if self.compute_grade().needs_global && self.needed_in_global().is_some() {
+            CourseOutcome::PendingGlobal
+        } else {
+            CourseOutcome::Failing
         }
     }
 

@@ -100,7 +100,7 @@ pub const ES: Messages = Messages {
     description: "Descripción",
     current_total: "Total actual",
     will_save_categories: "Guardará categorías de",
-    need_to_pass: "Necesitas para Aprobar",
+    need_to_pass: "Para aprobar",
 
     // Template category names
     tpl_exam: "Certamen",
@@ -143,13 +143,6 @@ pub const ES: Messages = Messages {
     unknown: "Desconocido",
     empty_template_desc: "Plantilla vacía",
     template_suffix: "Plantilla",
-    passing: "aprobando",
-    below_passing: "bajo aprobación",
-    need_grade_impossible: "imposible, máximo es 100",
-    need_grade_any: "ya aprobando con cualquier nota",
-    need_grade_in_eval: "en esta eval para aprobar",
-    need_grade_in_each_open: "en cada pendiente",
-    need_grade_global_only: "Sólo el global puede salvar el ramo",
 
     // Category rules labels
     advanced_rules: "Reglas Avanzadas",
@@ -211,7 +204,6 @@ pub const ES: Messages = Messages {
     global_exam_weight: "Peso Global % (ej: 30)",
     global_min_grade: "Nota Min. para Global",
     global_grade: "Nota Global",
-    global_needed: "Necesitas en global",
     global_result: "Despues del global",
     global_no_policy: "Sin global disponible",
 
@@ -465,6 +457,12 @@ una acción que lo nombre:
     help_jump_category: "Categoría anterior / siguiente",
     eval_minimum: "cada una mín.",
     list_start: "inicio",
+    in_the_rest: "en el resto",
+    in_the_undefined: "en lo que falta definir",
+    in_each_open_and_global: "en cada pendiente y el global",
+    not_needed: "no la necesitas",
+    with_grade: "Con",
+    minimum: "mín.",
     metric_goal: "Meta",
     path_secured: "Apruebas incluso con ceros",
     effort_on_track: "En camino",

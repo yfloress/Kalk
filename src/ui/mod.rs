@@ -23,6 +23,7 @@
 //! Icon sets live in `icons`, colour themes in `theme`.
 //! All calculation logic lives in `model/` — this module only formats and renders.
 
+mod answer;
 mod attendance_popup;
 mod backup_popup;
 mod big_number;
@@ -56,10 +57,10 @@ pub use transitions::{Motion, Transitions};
 
 use crate::app::{App, Focus, Screen};
 use crate::model::Course;
+use answer::path_color;
 use attendance_popup::draw_attendance_popup;
 use course_category_forms::{draw_category_popup, draw_course_popup};
 use course_detail::{draw_course_detail, summary_rect};
-use course_summary::path_color;
 use empty_state::draw_empty_state;
 use eval_popups::{draw_bulk_add_popup, draw_evaluation_popup, draw_global_grade_popup};
 use help_popup::draw_help_popup;

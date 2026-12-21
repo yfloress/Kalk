@@ -23,7 +23,7 @@
 
 use crate::app::{App, InputField};
 use crate::i18n::Messages;
-use crate::model::{Course, GlobalExamPolicy, MAX_GRADE, NeededGradeStatus, WeightValidation};
+use crate::model::{GlobalExamPolicy, WeightValidation};
 
 /// Truncate a grade to 1 decimal place (towards zero) so the displayed value
 /// never implies a higher integer rounding than what actually happens.
@@ -543,33 +543,6 @@ pub fn draw_course_help_overlay(frame: &mut Frame, m: &Messages) {
 // Formatting Functions
 // =============================================================================
 
-/// Format course status message (used in the courses panel list items).
-pub fn format_course_status(course: &Course, m: &Messages, use_nerd_fonts: bool) -> String {
-    if !course.has_evaluations() {
-        return m.no_evaluations.to_string();
-    }
-    let ic = icons(use_nerd_fonts);
-
-    match course.current_grade() {
-        Some(grade) => {
-            let rounded = Course::round_grade(grade);
-            let status = if course.is_passing_grade(grade) {
-                ic.passed
-            } else {
-                ic.failed
-            };
-            format!(
-                "{}: {} -> {:.0} {}",
-                m.current,
-                fmt_grade(grade),
-                rounded,
-                status
-            )
-        }
-        None => m.no_evaluations.to_string(),
-    }
-}
-
 /// Format weight-validation status into a short human-readable string.
 pub fn format_weight_validation(validation: &WeightValidation, m: &Messages) -> String {
     match validation {
@@ -577,58 +550,5 @@ pub fn format_weight_validation(validation: &WeightValidation, m: &Messages) -> 
         WeightValidation::Under(total) => format!("{} {:.1}%", m.weights_warning, total),
         WeightValidation::Over(total) => format!("{} {:.1}%", m.weights_error, total),
         WeightValidation::Empty => m.no_categories.to_string(),
-    }
-}
-
-/// Format the result of a needed-grade calculation into a user-friendly string.
-pub fn format_needed_grade(needed: &crate::model::NeededGrade, m: &Messages) -> String {
-    match needed.status {
-        NeededGradeStatus::Success => {
-            if let Some(value) = needed.value {
-                if value == 0.0 {
-                    format!("{}: 0+ ({})", m.need, m.need_grade_any)
-                } else {
-                    // Already graded and passing
-                    format!("{:.0} ({})", value, m.passing)
-                }
-            } else {
-                format!("{}: 0+ ({})", m.need, m.need_grade_any)
-            }
-        }
-        NeededGradeStatus::Failure => {
-            if let Some(value) = needed.value {
-                if value > MAX_GRADE {
-                    let rounded_up = value.ceil() as i32;
-                    format!(
-                        "{}: {:.2} -> {} ({})",
-                        m.need, value, rounded_up, m.need_grade_impossible
-                    )
-                } else {
-                    // Already graded and failing
-                    format!("{:.0} ({})", value, m.below_passing)
-                }
-            } else {
-                m.cannot_pass.to_string()
-            }
-        }
-        NeededGradeStatus::Warning => {
-            if let Some(value) = needed.value {
-                let rounded_up = value.ceil() as i32;
-                let scope = if needed.spread_over > 1 {
-                    format!("{} ({})", m.need_grade_in_each_open, needed.spread_over)
-                } else {
-                    m.need_grade_in_eval.to_string()
-                };
-                if (value - value.floor()).abs() < 0.01 {
-                    format!("{} {} {}", m.need, rounded_up, scope)
-                } else {
-                    format!("{} {:.2} -> {} {}", m.need, value, rounded_up, scope)
-                }
-            } else {
-                m.cannot_pass.to_string()
-            }
-        }
-        NeededGradeStatus::Info => m.no_evaluations.to_string(),
-        NeededGradeStatus::GlobalOnly => m.need_grade_global_only.to_string(),
     }
 }

@@ -17,19 +17,18 @@
 
 //! Popup dialogs for evaluation editing, global grade entry, and bulk-add.
 
-use super::helpers::{
-    centered_rows, format_course_status, format_needed_grade, render_input_field,
-};
+use super::answer::{Answer, path_color};
+use super::helpers::{centered_rows, render_input_field};
 use super::icons::icons;
 use super::keyhints::render_hint;
 use super::surfaces::popup_block;
 use super::theme::theme;
 use crate::app::{App, InputField};
-use crate::model::{GlobalExamPolicy, NeededGradeStatus, WeightValidation};
+use crate::model::{GlobalExamPolicy, WeightValidation};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::Style,
+    style::{Color, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph},
 };
@@ -39,7 +38,6 @@ use ratatui::{
 // =============================================================================
 
 pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
-    let is_editing = !is_new;
     let m = app.messages();
     let t = theme();
     let has_weighted = app.category_has_weighted_evals();
@@ -127,37 +125,16 @@ pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
         }
         slot += 1;
     }
-    if let Some(course) = app.current_course() {
-        let (info, info_color) = if let (Some(cat_idx), Some(eval_idx)) =
-            (app.selected_category, app.selected_evaluation)
-        {
-            let needed = course.needed_grade_ahead(cat_idx, eval_idx, is_editing);
-            let color = match needed.status {
-                NeededGradeStatus::Success => t.status_pass,
-                NeededGradeStatus::Failure => t.status_fail,
-                NeededGradeStatus::Warning | NeededGradeStatus::GlobalOnly => t.status_target,
-                NeededGradeStatus::Info => t.text_muted,
-            };
-            (format_needed_grade(&needed, m), color)
-        } else {
-            let text = format_course_status(course, m, app.use_nerd_fonts);
-            let color = match course.current_grade() {
-                Some(g) if course.is_passing_grade(g) => t.status_pass,
-                Some(_) => t.status_fail,
-                None => t.text_muted,
-            };
-            (text, color)
-        };
-
-        let info_block = Block::default()
-            .title(format!(" {} ", m.need_to_pass))
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(info_color));
-        let info_widget = Paragraph::new(info)
-            .style(Style::default().fg(info_color))
-            .block(info_block);
-        frame.render_widget(info_widget, inner[slot]);
-    }
+    let (info, info_color) = consequence(app);
+    let info_block = Block::default()
+        .title(format!(" {} ", m.need_to_pass))
+        .borders(Borders::ALL)
+        .border_type(t.border_type)
+        .border_style(Style::default().fg(info_color));
+    let info_widget = Paragraph::new(info)
+        .style(Style::default().fg(info_color))
+        .block(info_block);
+    frame.render_widget(info_widget, inner[slot]);
 
     if let Some(area) = inner.last() {
         render_hint(
@@ -170,6 +147,46 @@ pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
             *area,
         );
     }
+}
+
+/// Where the course stands with the grade as typed: what is needed while the
+/// field is empty, and what that grade would leave to do once it is not.
+fn consequence(app: &App) -> (String, Color) {
+    let m = app.messages();
+    let Some(preview) = app.preview_grade() else {
+        return (m.percent_invalid.to_string(), theme().status_warn);
+    };
+    let path = preview.course.path_to_pass();
+    let sentence = Answer::new(&preview.course, &path, m).sentence();
+    let text = match preview.grade {
+        Some(grade) => {
+            format!(
+                "{} {}: {}",
+                m.with_grade,
+                trim_grade(grade),
+                uncapitalized(&sentence)
+            )
+        }
+        None => sentence,
+    };
+    (text, path_color(&path))
+}
+
+/// `sentence` ready to follow a colon. One all in capitals stays that way.
+fn uncapitalized(sentence: &str) -> String {
+    let mut chars = sentence.chars();
+    match (chars.next(), chars.clone().next()) {
+        (Some(first), Some(second)) if second.is_lowercase() => {
+            first.to_lowercase().chain(chars).collect()
+        }
+        _ => sentence.to_string(),
+    }
+}
+
+/// "88", or "72.5" when it has decimals.
+fn trim_grade(grade: f64) -> String {
+    let text = format!("{grade:.1}");
+    text.strip_suffix(".0").map(str::to_string).unwrap_or(text)
 }
 
 // =============================================================================
@@ -219,25 +236,9 @@ pub fn draw_global_grade_popup(frame: &mut Frame, app: &App) {
     ]));
     frame.render_widget(policy_info, layout[0]);
 
-    // Needed grade info line
-    if let Some(course) = course {
-        let needed = course.needed_global_grade();
-        let needed_text = format_needed_grade(&needed, m);
-        let needed_color = match needed.status {
-            NeededGradeStatus::Success => t.status_pass,
-            NeededGradeStatus::Failure => t.status_fail,
-            NeededGradeStatus::Warning | NeededGradeStatus::GlobalOnly => t.status_target,
-            NeededGradeStatus::Info => t.text_muted,
-        };
-        let needed_line = Paragraph::new(Line::from(vec![
-            Span::styled(
-                format!("  {}: ", m.global_needed),
-                Style::default().fg(t.text_muted),
-            ),
-            Span::styled(needed_text, Style::default().fg(needed_color)),
-        ]));
-        frame.render_widget(needed_line, layout[1]);
-    }
+    let (text, color) = consequence(app);
+    let consequence = Span::styled(format!("  {text}"), Style::default().fg(color));
+    frame.render_widget(consequence, layout[1]);
 
     // Grade input field
     let field_area = {
