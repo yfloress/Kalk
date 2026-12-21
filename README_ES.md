@@ -58,6 +58,7 @@ la pena saber:
 |-------|------|
 | `n` / `Enter` / `d` | Nuevo, editar, eliminar |
 | `0`-`9` sobre una evaluación | Escribir su nota al instante |
+| `c` | Nueva categoría en el ramo |
 | `s` | Simular notas; otra `s` deja todo como estaba |
 | `h` | Semestres y dashboard |
 | `e` / `i` en Home | Exportar / importar todo |

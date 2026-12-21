@@ -56,6 +56,7 @@ Run `kalk` and press `?` for every shortcut. The few worth knowing first:
 |-----|------|
 | `n` / `Enter` / `d` | New, edit, delete |
 | `0`-`9` on an evaluation | Type its grade right away |
+| `c` | New category in the course |
 | `s` | Simulate grades; `s` again puts everything back |
 | `h` | Semesters and dashboard |
 | `e` / `i` on Home | Export / import everything |

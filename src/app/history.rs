@@ -67,6 +67,7 @@ impl App {
         self.selected_category = snap.selected_category;
         self.selected_evaluation = snap.selected_evaluation;
         self.focus = snap.focus;
+        self.settle_cursor();
     }
 
     /// Push the current state onto the undo stack and clear redo.

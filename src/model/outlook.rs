@@ -123,22 +123,6 @@ impl Course {
             .is_some_and(|best| !self.is_passing_grade(best))
     }
 
-    /// Points between the current standing and the passing grade: positive is
-    /// margin to spare, negative is the gap left to close.
-    ///
-    /// Uses the rounded grade, so it agrees with the pass/fail verdict.
-    pub fn margin(&self) -> Option<f64> {
-        // Before the first grade the shown grade is 0, so the distance would
-        // read -55 on every course in a fresh semester: arithmetically true,
-        // and worth nothing. The gap only means something once something has
-        // actually been graded.
-        if !self.has_any_grade() {
-            return None;
-        }
-        self.final_grade()
-            .map(|grade| Self::round_grade(grade) - self.passing_grade)
-    }
-
     /// Whether any evaluation in the course carries a grade yet.
     pub fn has_any_grade(&self) -> bool {
         self.categories

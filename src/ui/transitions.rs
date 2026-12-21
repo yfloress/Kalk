@@ -28,8 +28,9 @@ use ratatui::{Frame, buffer::Buffer, layout::Rect, style::Color};
 use tachyonfx::{CellFilter, Effect, Interpolation, fx, pattern::SweepPattern};
 use uuid::Uuid;
 
+use super::home::dashboard_panel;
 use super::theme::theme;
-use super::{course_panels, summary_area};
+use super::{course_panel, summary_area};
 use crate::app::{App, Screen, StatusSeverity};
 use crate::model::{Course, PathToPass};
 
@@ -66,7 +67,9 @@ pub struct Motion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cue {
     Welcome,
-    Home,
+    /// A whole screen took over: Home, or the semester opened from it.
+    ScreenOpened,
+    SemesterSwitched,
     Popup,
     CourseSwitched,
     CourseSecured,
@@ -115,6 +118,7 @@ impl GradeChange {
 #[derive(Default)]
 pub struct Transitions {
     screen: Option<Screen>,
+    semester: Option<Uuid>,
     course: Option<SeenCourse>,
     simulating: bool,
     status_since: Option<Instant>,
@@ -196,12 +200,23 @@ impl Transitions {
             match app.screen {
                 Screen::Welcome if previous.is_none() => self.cues.push(Cue::Welcome),
                 Screen::Home if matches!(previous, None | Some(Screen::Main)) => {
-                    self.cues.push(Cue::Home);
+                    self.cues.push(Cue::ScreenOpened);
+                }
+                Screen::Main if previous == Some(Screen::Home) => {
+                    self.cues.push(Cue::ScreenOpened);
                 }
                 Screen::Main | Screen::Home | Screen::Welcome | Screen::WelcomeFonts => {}
                 _ if previous.is_some() => self.cues.push(Cue::Popup),
                 _ => {}
             }
+        }
+
+        let semester = Some(app.current_semester().id);
+        if std::mem::replace(&mut self.semester, semester) != semester
+            && !screen_changed
+            && app.screen == Screen::Home
+        {
+            self.cues.push(Cue::SemesterSwitched);
         }
 
         let course = app.current_course().map(SeenCourse::new);
@@ -303,6 +318,13 @@ impl Transitions {
     }
 }
 
+/// Content surfacing from the top down. `fade_from_fg` plays its pattern
+/// backwards, so sweeps are given the opposite direction to the one seen.
+fn appear(ms: u32) -> Effect {
+    fx::fade_from_fg(theme().shadow_bg, (ms, Interpolation::QuadOut))
+        .with_pattern(SweepPattern::down_to_up(8))
+}
+
 /// The effect for `cue` and the area it covers.
 fn start(
     cue: Cue,
@@ -315,10 +337,8 @@ fn start(
     let quick = |ms: u32| (ms, Interpolation::QuadOut);
     Some(match cue {
         Cue::Welcome => (fx::coalesce(quick(700)), screen),
-        Cue::Home => (
-            fx::fade_from_fg(t.shadow_bg, quick(350)).with_pattern(SweepPattern::up_to_down(8)),
-            screen,
-        ),
+        Cue::ScreenOpened => (appear(350), screen),
+        Cue::SemesterSwitched => (appear(300), dashboard_panel(app, screen)),
         Cue::Popup => (
             fx::fade_from_fg(t.text_secondary, quick(120)),
             previous
@@ -327,16 +347,16 @@ fn start(
         ),
         Cue::CourseSwitched => (
             fx::fade_from_fg(t.text_muted, quick(100)),
-            course_panels(app, screen),
+            course_panel(app, screen),
         ),
         Cue::CourseSecured => (
             fx::fade_from_fg(t.status_pass, quick(600))
-                .with_pattern(SweepPattern::left_to_right(16)),
+                .with_pattern(SweepPattern::right_to_left(16)),
             summary_area(app, screen)?,
         ),
         Cue::SimulationToggled => (
             fx::fade_from_fg(t.status_target, quick(250))
-                .with_pattern(SweepPattern::left_to_right(24)),
+                .with_pattern(SweepPattern::right_to_left(24)),
             screen,
         ),
         // The focused field is the only thing drawn in this colour.
@@ -518,6 +538,47 @@ mod tests {
 
         stage.app.screen = Screen::Main;
         assert_eq!(stage.frame(0).shine, None);
+    }
+
+    #[test]
+    fn opening_or_switching_a_semester_makes_it_appear() {
+        if !palette_has_motion() {
+            return;
+        }
+        let mut stage = Stage::new();
+        stage
+            .app
+            .semesters
+            .push(crate::model::Semester::new("Next".to_string(), 1));
+        let mut cues_after = |change: fn(&mut App)| {
+            change(&mut stage.app);
+            stage.transitions.advance(&stage.app, Duration::ZERO);
+            stage.transitions.cues.clone()
+        };
+        let opened = [Cue::ScreenOpened];
+        assert_eq!(cues_after(|app| app.show_home()), opened);
+        assert_eq!(
+            cues_after(|app| app.next_semester()),
+            [Cue::SemesterSwitched]
+        );
+        assert_eq!(cues_after(|_| {}), []);
+        assert_eq!(cues_after(|app| app.enter_semester()), opened);
+    }
+
+    #[test]
+    fn a_screen_surfaces_from_the_top_down() {
+        if !palette_has_motion() {
+            return;
+        }
+        let mut stage = Stage::new();
+        stage.app.show_home();
+        stage.frame(0);
+        stage.frame(60);
+        let hidden = theme().shadow_bg;
+        let buffer = stage.terminal.backend().buffer();
+        // The border runs down the whole screen in a single colour.
+        assert_ne!(buffer[(0, 1)].fg, hidden);
+        assert_eq!(buffer[(0, 28)].fg, hidden);
     }
 
     #[test]

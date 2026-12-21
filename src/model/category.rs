@@ -479,14 +479,6 @@ impl Category {
             .map(|avg| super::Course::round_grade(avg) >= passing_grade)
     }
 
-    /// Check if the minimum average requirement is met.
-    /// Returns None if there's no minimum requirement or no evaluations.
-    /// Returns Some(true) if met, Some(false) if not met.
-    pub fn meets_minimum(&self) -> Option<bool> {
-        let min = self.rules.minimum_average?;
-        self.average_grade().map(|avg| avg >= min)
-    }
-
     /// Check whether at least one graded evaluation meets the `minimum_one_eval`
     /// threshold.  Returns `None` if there is no such requirement.
     /// Returns `Some(true)` if at least one graded eval >= threshold,

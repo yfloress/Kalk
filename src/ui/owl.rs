@@ -34,51 +34,71 @@ use crate::model::{Course, Effort, PathToPass};
 pub(super) const OWL_WIDTH: u16 = 5;
 pub(super) const OWL_HEIGHT: u16 = 3;
 
-/// The eyes for how the course is going.
-fn eyes(course: &Course, path: &PathToPass) -> [&'static str; 2] {
-    match path {
-        // Asleep until there is a grade to have an opinion about.
-        _ if !course.has_any_grade() => ["-", "-"],
-        PathToPass::NoEvaluations => ["-", "-"],
-        PathToPass::Secured => ["^", "^"],
-        PathToPass::Reachable { effort, .. } => match effort {
-            Effort::OnTrack => ["o", "o"],
-            Effort::Demanding => ["O", "o"],
-            Effort::Steep => ["O", "O"],
-        },
-        PathToPass::GlobalExam { .. } => ["O", "O"],
-        PathToPass::OutOfReach => ["x", "x"],
+/// How a course is going, as a face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mood {
+    /// Asleep until there is a grade to have an opinion about.
+    Asleep,
+    Calm,
+    Raised,
+    Alarmed,
+    Happy,
+    Lost,
+}
+
+impl Mood {
+    pub(super) fn of(course: &Course, path: &PathToPass) -> Self {
+        match path {
+            _ if !course.has_any_grade() => Self::Asleep,
+            PathToPass::NoEvaluations => Self::Asleep,
+            PathToPass::Secured => Self::Happy,
+            PathToPass::Reachable { effort, .. } => match effort {
+                Effort::OnTrack => Self::Calm,
+                Effort::Demanding => Self::Raised,
+                Effort::Steep => Self::Alarmed,
+            },
+            PathToPass::GlobalExam { .. } => Self::Alarmed,
+            PathToPass::OutOfReach => Self::Lost,
+        }
+    }
+
+    fn eyes(self) -> [&'static str; 2] {
+        match self {
+            Self::Asleep => ["-", "-"],
+            Self::Calm => ["o", "o"],
+            Self::Raised => ["O", "o"],
+            Self::Alarmed => ["O", "O"],
+            Self::Happy => ["^", "^"],
+            Self::Lost => ["x", "x"],
+        }
+    }
+
+    /// The face alone, [`OWL_WIDTH`] columns wide, with eyes in `color`.
+    pub(super) fn face(self, color: Color) -> [Span<'static>; 5] {
+        let t = theme();
+        let feathers = Style::default().fg(t.footer_key);
+        let eye = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        let [left, right] = self.eyes();
+        [
+            Span::styled("{", feathers),
+            Span::styled(left, eye),
+            Span::styled(",", Style::default().fg(t.status_override)),
+            Span::styled(right, eye),
+            Span::styled("}", feathers),
+        ]
     }
 }
 
 /// Draw the owl standing on the bottom edge of `area`, against its right side.
 /// `hopping` opens its wings, and lifts it one row if there is one to spare.
-pub(super) fn draw_owl(
-    frame: &mut Frame,
-    course: &Course,
-    path: &PathToPass,
-    color: Color,
-    hopping: bool,
-    area: Rect,
-) {
+pub(super) fn draw_owl(frame: &mut Frame, mood: Mood, color: Color, hopping: bool, area: Rect) {
     if area.width < OWL_WIDTH || area.height < OWL_HEIGHT {
         return;
     }
-    let t = theme();
-    let feathers = Style::default().fg(t.footer_key);
-    let eye = Style::default().fg(color).add_modifier(Modifier::BOLD);
-    let beak = Style::default().fg(t.status_override);
-
-    let [left, right] = eyes(course, path);
+    let feathers = Style::default().fg(theme().footer_key);
     let owl = vec![
         Line::styled(",___,", feathers),
-        Line::from(vec![
-            Span::styled("{", feathers),
-            Span::styled(left, eye),
-            Span::styled(",", beak),
-            Span::styled(right, eye),
-            Span::styled("}", feathers),
-        ]),
+        Line::from(mood.face(color).to_vec()),
         Line::styled(if hopping { "\\)_(/" } else { "/)_(\\" }, feathers),
     ];
     let lift = u16::from(hopping && area.height > OWL_HEIGHT);
@@ -111,9 +131,9 @@ mod tests {
 
     fn rows(course: &Course, hopping: bool, width: u16, height: u16) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        let path = course.path_to_pass();
+        let mood = Mood::of(course, &course.path_to_pass());
         terminal
-            .draw(|frame| draw_owl(frame, course, &path, Color::Reset, hopping, frame.area()))
+            .draw(|frame| draw_owl(frame, mood, Color::Reset, hopping, frame.area()))
             .unwrap();
         let buffer = terminal.backend().buffer();
         (0..height)

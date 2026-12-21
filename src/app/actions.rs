@@ -340,6 +340,7 @@ impl App {
             }
         }
 
+        self.settle_cursor();
         self.screen = Screen::Main;
         self.dismiss_status();
         self.persist();
@@ -390,6 +391,7 @@ impl App {
             }
             category.evaluations.push(eval);
             self.selected_evaluation = Some(category.evaluations.len() - 1);
+            self.focus = Focus::Evaluations;
             let pasted_label = self.messages().pasted_eval;
             self.set_status(format!("{}: {}", pasted_label, name));
             self.persist();
@@ -442,6 +444,7 @@ impl App {
                 category.evaluations.push(eval);
             }
             self.selected_evaluation = Some(category.evaluations.len() - 1);
+            self.focus = Focus::Evaluations;
             inserted = true;
         }
 
@@ -487,72 +490,6 @@ impl App {
     pub fn close_help(&mut self) {
         if self.screen == Screen::Help {
             self.screen = self.return_screen.clone();
-        }
-    }
-
-    // =========================================================================
-    // Jump Navigation (Home / End)
-    // =========================================================================
-
-    /// Total number of category rows currently visible in the categories
-    /// panel, including the virtual global row when shown.
-    fn category_row_count(&self) -> usize {
-        let Some(course) = self.current_course() else {
-            return 0;
-        };
-        course.categories.len() + if self.shows_virtual_global() { 1 } else { 0 }
-    }
-
-    /// Jump to the first item in the current focus (Home key).
-    pub fn goto_first(&mut self) {
-        match self.focus {
-            Focus::Courses => {
-                if !self.courses().is_empty() {
-                    self.selected_course = Some(0);
-                    self.reset_category_selection();
-                }
-            }
-            Focus::Categories => {
-                if self.category_row_count() > 0 {
-                    self.selected_category = Some(0);
-                    self.reset_evaluation_selection();
-                }
-            }
-            Focus::Evaluations => {
-                if self
-                    .current_category()
-                    .is_some_and(|cat| !cat.evaluations.is_empty())
-                {
-                    self.selected_evaluation = Some(0);
-                }
-            }
-        }
-    }
-
-    /// Jump to the last item in the current focus (End key).
-    /// For categories this includes the virtual global row when shown.
-    pub fn goto_last(&mut self) {
-        match self.focus {
-            Focus::Courses => {
-                if !self.courses().is_empty() {
-                    self.selected_course = Some(self.courses().len() - 1);
-                    self.reset_category_selection();
-                }
-            }
-            Focus::Categories => {
-                let total = self.category_row_count();
-                if total > 0 {
-                    self.selected_category = Some(total - 1);
-                    self.reset_evaluation_selection();
-                }
-            }
-            Focus::Evaluations => {
-                if let Some(cat) = self.current_category()
-                    && !cat.evaluations.is_empty()
-                {
-                    self.selected_evaluation = Some(cat.evaluations.len() - 1);
-                }
-            }
         }
     }
 }
