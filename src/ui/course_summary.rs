@@ -18,28 +18,33 @@
 //! The block above the categories: what the course still takes to pass, and
 //! where its grade can end up.
 //!
-//! The answer comes first and in the largest type that fits. The scale under
-//! it places the current grade, the goal and the ceiling on one line.
+//! The answer comes first and in big digits. Under it, when there is room, a
+//! bar places the current grade, the goal and the ceiling on one scale.
 
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Padding, Paragraph},
+    widgets::{Block, Borders, Padding, Paragraph, Wrap},
 };
 
 use super::big_number::{BIG_ROWS, big_number};
 use super::helpers::{fmt_grade, focused_border_style, format_weight_validation, truncate};
+use super::owl::{OWL_WIDTH, draw_owl};
 use super::theme::theme;
 use super::transitions::Motion;
 use crate::app::{App, Focus};
 use crate::i18n::Messages;
 use crate::model::{Course, Effort, MAX_GRADE, PathToPass, WeightValidation};
 
-/// Panel size from which the needed grade is drawn in big digits.
-const BIG_MIN_HEIGHT: u16 = 24;
-const BIG_MIN_WIDTH: u16 = 44;
+/// Column height from which the bar fits without crowding the categories.
+const BAR_MIN_HEIGHT: u16 = 24;
+/// Column width from which the big digits leave room for words beside them.
+const DIGITS_MIN_WIDTH: u16 = 30;
+
+/// Columns between the text and the owl.
+const OWL_GAP: u16 = 2;
 
 const FILLED: &str = "\u{2588}";
 const REACHABLE: &str = "\u{2592}";
@@ -48,12 +53,17 @@ const GOAL: &str = "\u{2503}";
 const SEPARATOR: &str = " \u{b7} ";
 
 /// Rows the summary takes out of a categories column of size `column`.
+///
+/// The needed grade stays big at every size; what a short terminal gives up
+/// is the bar, whose figures are written out anyway.
 pub(super) fn summary_height(column: Rect) -> u16 {
-    if is_big(column) { BIG_ROWS + 5 } else { 6 }
+    // Borders, digits and figures; then the bar and the row that sets it apart.
+    let rows = 2 + BIG_ROWS + 1;
+    if has_bar(column) { rows + 2 } else { rows }
 }
 
-fn is_big(column: Rect) -> bool {
-    column.height >= BIG_MIN_HEIGHT && column.width >= BIG_MIN_WIDTH
+fn has_bar(column: Rect) -> bool {
+    column.height >= BAR_MIN_HEIGHT
 }
 
 /// Draw the summary of `course` at the top of the categories column.
@@ -82,33 +92,42 @@ pub(super) fn draw_course_summary(
     frame.render_widget(block, area);
 
     let answer = Answer::new(course, &path, m);
-    let width = usize::from(inner.width);
-    let details = joined(detail_segments(course, &path, m), width);
+    let details = detail_segments(course, &path, m);
+    let scale_rows = if has_bar(column) { 2 } else { 1 };
+    let rows = Layout::vertical([Constraint::Min(0), Constraint::Length(scale_rows)]).split(inner);
 
-    let scale_area = if is_big(column) {
-        let rows = Layout::vertical([
-            Constraint::Length(BIG_ROWS),
-            Constraint::Length(1),
-            Constraint::Length(2),
-        ])
-        .split(inner);
+    if column.width >= DIGITS_MIN_WIDTH {
         // With nothing left to ask for, the grade itself is the news.
         let number = answer.number.or(motion
             .grade
             .or(course.final_grade())
             .map(Course::round_grade));
-        let mut lines = vec![Line::styled(answer.caption(), bold(color)), details];
-        lines.extend(note(course, &path, m));
-        draw_beside_number(frame, number, lines, color, rows[0]);
-        rows[2]
-    } else {
-        let rows = Layout::vertical([Constraint::Length(2), Constraint::Length(2)]).split(inner);
-        let headline = Line::styled(answer.sentence(), bold(color));
-        frame.render_widget(Paragraph::new(vec![headline, details]), rows[0]);
-        rows[1]
-    };
+        let mut text_area = draw_number(frame, number, color, rows[0]);
 
-    draw_scale(frame, app, course, motion, color, scale_area);
+        let caption = Line::styled(answer.caption(), bold(color));
+        let note = note(course, &path, m);
+        let needed = caption.width().max(note.as_ref().map_or(0, Span::width)) as u16;
+        if text_area.width >= needed + OWL_GAP + OWL_WIDTH {
+            draw_owl(frame, course, &path, color, motion.hopping, rows[0]);
+            text_area.width -= OWL_GAP + OWL_WIDTH;
+        }
+
+        // In a narrow column the caption takes a second line, and the last
+        // ones give way to it.
+        let mut lines = vec![caption, joined(details, text_area.width.into())];
+        lines.extend(note.map(|note| joined(vec![note], text_area.width.into())));
+        text_area.height = text_area.height.min(BIG_ROWS);
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), text_area);
+    } else {
+        let headline = Line::styled(answer.sentence(), bold(color));
+        let details = joined(details, inner.width.into());
+        frame.render_widget(
+            Paragraph::new(vec![headline, details]).wrap(Wrap { trim: true }),
+            rows[0],
+        );
+    }
+
+    draw_scale(frame, app, course, motion, color, rows[1]);
 }
 
 // =============================================================================
@@ -179,14 +198,9 @@ pub(super) fn needed_scope(course: &Course, open: usize, m: &Messages) -> String
         .unwrap_or_else(|| m.metric_in_each_open.to_string())
 }
 
-/// `lines` to the right of `number` in big digits.
-fn draw_beside_number(
-    frame: &mut Frame,
-    number: Option<f64>,
-    lines: Vec<Line<'static>>,
-    color: Color,
-    area: Rect,
-) {
+/// Draw `number` in big digits at the left of `area` and return what is left
+/// of it for the text.
+fn draw_number(frame: &mut Frame, number: Option<f64>, color: Color, area: Rect) -> Rect {
     let digits = number.map(|n| big_number(n as u32)).unwrap_or_default();
     let digits_width = digits.first().map_or(0, |row| row.width() as u16 + 3);
     let columns =
@@ -195,7 +209,7 @@ fn draw_beside_number(
         Paragraph::new(digits).style(Style::default().fg(color)),
         columns[0],
     );
-    frame.render_widget(Paragraph::new(lines), columns[1]);
+    columns[1]
 }
 
 /// What is still open, preceded by anything that makes the numbers wrong.
@@ -221,7 +235,10 @@ fn detail_segments(course: &Course, path: &PathToPass, m: &Messages) -> Vec<Span
         ));
     }
 
-    if let PathToPass::Reachable { open, .. } = path {
+    // A single one is already named in the headline.
+    if let PathToPass::Reachable { open, .. } = path
+        && *open > 1
+    {
         segments.push(Span::styled(
             format!("{open} {}", m.metric_pending_word),
             muted,
@@ -253,7 +270,7 @@ fn detail_segments(course: &Course, path: &PathToPass, m: &Messages) -> Vec<Span
 
 /// The rule that decides the grade when there is one, or how hard the needed
 /// grade is to get.
-fn note(course: &Course, path: &PathToPass, m: &Messages) -> Option<Line<'static>> {
+fn note(course: &Course, path: &PathToPass, m: &Messages) -> Option<Span<'static>> {
     let result = course.compute_grade();
     let capped = result.failed_minimums.first().map(|f| &f.category_name);
     let limit = result
@@ -261,7 +278,7 @@ fn note(course: &Course, path: &PathToPass, m: &Messages) -> Option<Line<'static
         .as_ref()
         .or(capped.filter(|_| *path == PathToPass::OutOfReach));
     if let Some(category) = limit {
-        return Some(Line::styled(
+        return Some(Span::styled(
             format!("{} {category}", m.grade_capped_by),
             Style::default().fg(theme().status_override),
         ));
@@ -274,7 +291,7 @@ fn note(course: &Course, path: &PathToPass, m: &Messages) -> Option<Line<'static
         Effort::Demanding => m.effort_demanding,
         Effort::Steep => m.effort_steep,
     };
-    Some(Line::styled(
+    Some(Span::styled(
         label,
         Style::default().fg(theme().text_secondary),
     ))
@@ -303,7 +320,8 @@ fn bold(color: Color) -> Style {
 // The scale
 // =============================================================================
 
-/// The bar from 0 to 100, and under it the figures it is drawn from.
+/// The bar from 0 to 100, and under it the figures it is drawn from. With a
+/// single row, only the figures.
 fn draw_scale(
     frame: &mut Frame,
     app: &App,
@@ -318,6 +336,12 @@ fn draw_scale(
     let shown = motion.grade.unwrap_or(grade);
     let width = usize::from(area.width);
 
+    let figures = joined(scale_figures(app, course, motion, shown, ceiling), width);
+    if area.height < 2 {
+        frame.render_widget(figures, area);
+        return;
+    }
+
     let mut bar = scale_bar(shown, course.passing_grade, ceiling, width);
     for (span, color) in
         bar.spans
@@ -328,7 +352,6 @@ fn draw_scale(
     }
     mark_goal(&mut bar, course.passing_grade, width);
 
-    let figures = joined(scale_figures(app, course, motion, shown, ceiling), width);
     frame.render_widget(Paragraph::new(vec![bar, figures]), area);
 }
 

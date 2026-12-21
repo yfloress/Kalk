@@ -45,6 +45,10 @@ const SHINE_EVERY: Duration = Duration::from_secs(7);
 /// Frames of the light: slow enough not to need all of [`FRAME`]'s.
 const SHINE_FRAME: Duration = Duration::from_millis(33);
 
+/// A secured course is worth two hops: up, down, up, down.
+const HOP_STEP: Duration = Duration::from_millis(170);
+const HOP_STEPS: u32 = 4;
+
 /// Values that differ from the application state while something moves.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Motion {
@@ -52,6 +56,8 @@ pub struct Motion {
     pub grade: Option<f64>,
     /// Points the last change was worth.
     pub gain: Option<f64>,
+    /// The owl is in the air.
+    pub hopping: bool,
     /// How far the light has crossed the wordmark, from 0 to 1.
     pub shine: Option<f64>,
 }
@@ -101,7 +107,7 @@ impl GradeChange {
         Motion {
             grade: Some(self.from + (self.to - self.from) * eased),
             gain: Some(self.to - self.from),
-            shine: None,
+            ..Motion::default()
         }
     }
 }
@@ -120,6 +126,8 @@ pub struct Transitions {
     cues: Vec<Cue>,
     effects: Vec<(Effect, Rect)>,
     grade: Option<GradeChange>,
+    /// Time since the owl started hopping.
+    hop: Option<Duration>,
     /// Time since the light last set off, while the wordmark is on screen.
     shine: Option<Duration>,
 }
@@ -156,6 +164,11 @@ impl Transitions {
                 .unwrap_or_default()
         });
 
+        self.hop = self
+            .hop
+            .map(|since| since + elapsed)
+            .filter(|since| *since < HOP_STEP * HOP_STEPS);
+
         self.notice(app);
         // The effects blend RGB colours, which the 256-colour palette lacks.
         if !app.animations || matches!(theme().text_primary, Color::Indexed(_)) {
@@ -163,6 +176,9 @@ impl Transitions {
             self.shine = None;
         }
         Motion {
+            hopping: self
+                .hop
+                .is_some_and(|since| (since.as_millis() / HOP_STEP.as_millis()).is_multiple_of(2)),
             shine: self
                 .shine
                 .filter(|elapsed| *elapsed < SHINE)
@@ -230,6 +246,7 @@ impl Transitions {
         }
         if course.secured && !seen.secured {
             self.cues.push(Cue::CourseSecured);
+            self.hop = Some(Duration::ZERO);
         }
     }
 
@@ -257,6 +274,7 @@ impl Transitions {
         self.cues.clear();
         self.effects.clear();
         self.grade = None;
+        self.hop = None;
         self.shine = self.shine.map(|since| since.max(SHINE));
     }
 
@@ -280,7 +298,8 @@ impl Transitions {
                 SHINE_EVERY.saturating_sub(since)
             }
         });
-        grade.into_iter().chain(shine).min()
+        let hop = self.hop.map(|_| SHINE_FRAME);
+        grade.into_iter().chain(shine).chain(hop).min()
     }
 }
 
@@ -461,8 +480,23 @@ mod tests {
             stage.transitions.cues.contains(&Cue::CourseSecured),
             palette_has_motion()
         );
+        assert_eq!(stage.transitions.hop.is_some(), palette_has_motion());
         stage.transitions.finish();
+        assert!(!stage.frame(0).hopping);
         assert_eq!(stage.transitions.next_frame_in(), None);
+    }
+
+    #[test]
+    fn the_owl_hops_twice_and_lands() {
+        if !palette_has_motion() {
+            return;
+        }
+        let mut stage = Stage::new();
+        stage.grade_second(90.0);
+        let step = HOP_STEP.as_millis() as u64;
+        let hops = [0, step, step, step, step].map(|ms| stage.frame(ms).hopping);
+        assert_eq!(hops, [true, false, true, false, false]);
+        assert!(stage.transitions.hop.is_none());
     }
 
     #[test]

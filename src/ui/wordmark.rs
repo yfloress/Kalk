@@ -73,11 +73,13 @@ pub(super) fn draw_wordmark(frame: &mut Frame, area: Rect, shine: Option<f64>) {
 
 fn color_at(x: f64, y: f64, shine: Option<f64>) -> Color {
     let t = theme();
-    let ink = blend(
+    let tint = blend(
         t.status_pass,
         t.footer_key,
         x / f64::from(WORDMARK_WIDTH - 1),
     );
+    // Dimmed at rest: it is a backdrop, and the light needs contrast to show.
+    let ink = blend(tint, t.shadow_bg, 0.45);
     let Some(shine) = shine else {
         return ink;
     };

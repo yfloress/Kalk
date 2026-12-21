@@ -37,6 +37,7 @@ mod home;
 mod home_metrics;
 pub(crate) mod icons;
 pub(crate) mod keyhints;
+mod owl;
 pub(crate) mod panels;
 mod popups;
 mod popups_import;

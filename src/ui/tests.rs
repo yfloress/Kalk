@@ -437,19 +437,31 @@ fn app_with_course(language: Language) -> App {
 }
 
 #[test]
-fn the_grade_needed_is_never_cut_off() {
+fn the_grade_needed_is_big_and_whole_at_every_size() {
+    let digits: Vec<String> = big_number::big_number(69)
+        .iter()
+        .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
     for language in [Language::English, Language::Spanish] {
         let app = app_with_course(language);
-        for width in [80, 100, 120, 160] {
-            let sentence = format!(
-                "{} 69 {} Final",
-                app.messages().need,
-                app.messages().metric_in
-            );
-            let text = screen_text(&app, width, 24);
-            assert!(text.contains(&sentence), "{width}\n{text}");
+        for (width, height) in [(80, 24), (80, 50), (100, 24), (120, 30), (160, 50)] {
+            let text = screen_text(&app, width, height);
+            for row in &digits {
+                assert!(text.contains(row.trim_end()), "{width}x{height}\n{text}");
+            }
+            for word in [app.messages().need, "Final", app.messages().metric_goal] {
+                assert!(text.contains(word), "{width}x{height} {word}\n{text}");
+            }
         }
     }
+}
+
+#[test]
+fn only_a_short_terminal_gives_up_the_bar() {
+    let app = app_with_course(Language::Spanish);
+    assert!(!screen_text(&app, 120, 24).contains('\u{2592}'));
+    assert!(screen_text(&app, 80, 40).contains('\u{2592}'));
+    assert!(screen_text(&app, 120, 40).contains('\u{2592}'));
 }
 
 #[test]
@@ -457,17 +469,6 @@ fn eighty_columns_show_names_and_grades_in_every_panel() {
     let text = screen_text(&app_with_course(Language::Spanish), 80, 24);
     for expected in ["Structural", "Midterm", "Final", "40"] {
         assert!(text.contains(expected), "{expected}\n{text}");
-    }
-}
-
-#[test]
-fn tall_terminals_draw_the_needed_grade_in_big_digits() {
-    let app = app_with_course(Language::English);
-    let digits = big_number::big_number(69);
-    let text = screen_text(&app, 120, 40);
-    for line in digits {
-        let row: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(text.contains(row.trim_end()), "{text}");
     }
 }
 
