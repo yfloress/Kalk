@@ -287,139 +287,177 @@ pub const EN: Messages = Messages {
     import_saved_template: "Saved as a user template",
     import_copy_suffix: "copy",
     import_renamed_to: "Renamed to",
-    import_prompt: r#"You are helping a student import a course syllabus into Kalk (a TUI grade tracker).
+    import_prompt: r#"You are helping a student import a course syllabus into Kalk, a grade tracker that works out what they need to pass.
 
-The user is attaching a PDF or image with the syllabus.  Read it carefully and extract the grading structure.
+The student will attach a PDF, an image or the text of the syllabus. Read all of it, footnotes and regulations included: the rules that fail people tend to be there. Extract how the final grade is calculated.
 
-Respond with ONLY a JSON object — no prose, no markdown code fences, nothing before or after — that matches this schema:
+Respond with ONLY a JSON object of this shape:
 
 {
   "schema_version": 1,
   "name": "<course name>",
-  "passing_grade": <number, default 55>,
+  "passing_grade": <0..100, default 55>,
   "credits": <integer or null>,
   "attendance": {
-    "required_percent": <number or null>,
+    "required_percent": <0..100 or null>,
     "if_not_met": "<warn_only | fails_course>"
   },
   "global_exam": {
     "policy": "<none | weighted | replaces_worst>",
     "semester_weight": <0..1 if policy is weighted, else null>,
     "global_weight":   <0..1 if policy is weighted, else null>,
-    "min_grade":       <number or null>,
-    "only_if_category_below": { "category": "<category name>", "below_average": <number> } | null,
-    "cap_if_passed": <number or null>,
-    "cap_if_failed": <number or null>
+    "replaces_in_category": "<category name if policy is replaces_worst>" | null,
+    "min_grade":       <0..100 or null>,
+    "only_if_category_below": { "category": "<category name>", "below_average": <0..100> } | null,
+    "cap_if_passed": <0..100 or null>,
+    "cap_if_failed": <0..100 or null>
   },
   "categories": [
     {
       "name": "<category name>",
-      "weight": <0..100>,
+      "weight": <0..100, percentage of the final grade>,
       "drop_lowest": <integer, default 0>,
-      "minimum_average": <number or null>,
-      "minimum_per_evaluation": <number or null>,
-      "minimum_one_eval": <number or null>,
+      "minimum_average": <0..100 or null>,
+      "minimum_per_evaluation": <0..100 or null>,
+      "minimum_one_eval": <0..100 or null>,
       "on_minimum_not_met":          "<final_equals_average | requires_global | fail_course | cap_final_grade>",
       "on_min_per_eval_not_met":     "<final_equals_average | requires_global | fail_course | cap_final_grade>",
       "on_min_one_eval_not_met":     "<final_equals_average | requires_global | fail_course | cap_final_grade>",
-      "cap_final_grade": <number or null>,
+      "cap_final_grade": <0..100 or null>,
       "requires_categories": ["<category name>", ...],
       "weighted_evaluations": <true | false>,
       "averaging_method": "<arithmetic | geometric>",
       "round_before_weighting": <true | false>,
       "evaluations": [
-        { "name": "<eval name>", "grade": <number or null>, "weight": <0..100 or null> }
+        { "name": "<name>", "grade": <0..100 or null>, "weight": <0..100 or null> }
       ]
     }
-  ]
+  ],
+  "notes": ["<warning for the student>", ...]
 }
 
-Rules:
+OUTPUT
+- The JSON alone: no code fences, comments, or text before or after it.
+- Numbers go without quotes or "%", with a decimal point: 62.5.
+- Use null for what the syllabus does not say. Never guess silently: if you had
+  to assume something, say so in "notes".
+- Keep names in the language of the syllabus. When a field names a category,
+  write it exactly like its "name".
+- Do not add fields: anything outside this schema is discarded.
 
-Output
-- Output ONLY the JSON.  No code fences, no comments, no explanation.
-- Use null for anything the syllabus does not state.  Never guess.
-- Keep names ("name" fields) in the language of the syllabus.
+SCALE
+- Everything in Kalk runs 0-100. If the syllabus uses another scale, convert
+  EVERY grade it mentions: the passing one, minimums, caps and thresholds. Do
+  not convert weights or attendance.
+  * 1-7 to 0-100: (grade - 1) / 6 * 100. So 4.0 is 50, 5.5 is 75 and a minimum
+    of 3.5 is 41.67.
+  * 0-10: multiply by 10. 0-20: multiply by 5.
+  * Letters have no faithful conversion: use 55 for "passing_grade", leave
+    grades null and say so in "notes".
+- "passing_grade" is 55 when the syllabus does not say what passes.
+- "grade" is a grade the student already has. It is almost always null.
 
-Grades
-- Every grade in Kalk is on a 0-100 scale, and so is "passing_grade".
-- If the syllabus uses another scale, convert proportionally and say nothing:
-  1-7 becomes 0-100 as (grade - 1) / 6 * 100, so a 4.0 pass mark is 50 and a
-  5.5 is 75.  A 0-10 scale multiplies by 10.  Letter grades have no faithful
-  conversion — leave grades null and set passing_grade to 55.
-- If passing_grade is not stated, default to 55.
-- Do not invent grades — leave "grade" as null unless the syllabus literally
-  provides the student's own mark.
-- Generate evaluation names like "C1", "C2", "Quiz 1", "Lab 1", "Tarea 1",
-  based on what the syllabus describes.
+CATEGORIES AND WEIGHTS
+- A category groups evaluations that share a weight and rules: "Midterms" 70%,
+  "Quizzes" 30%. Category weights add up to 100.
+- When every evaluation in a category weighs the same, "weighted_evaluations"
+  is false and each "weight" is null.
+- When they differ, "weighted_evaluations" is true and each "weight" is the
+  percentage WITHIN the category. They add up to 100 among themselves.
+- Many syllabi give each evaluation's weight in the whole course. Convert it:
+  "M1 20%, M2 20%, M3 30%, Project 30%" is the category "Midterms" at 70 with
+  evaluations of 28.57, 28.57 and 42.86, plus "Project" at 30.
+- For groups inside groups, multiply: "Lectures 80% (midterms 75%, quizzes
+  25%), Lab 20%" is Midterms 60, Quizzes 20 and Lab 20.
+- When the syllabus says how many evaluations there are, create them all: "M1",
+  "M2", "Quiz 1", "Lab 1". When it does not, leave "evaluations" as [] and say
+  so.
+- If the weights in the syllabus do not add up to 100, copy them as they are and
+  say so.
+- "drop_lowest": how many of the worst grades are dropped. It has no effect
+  together with "weighted_evaluations".
+- "averaging_method": "geometric" only if the syllabus asks for a geometric
+  mean.
+- "round_before_weighting": true when the category average is rounded to a whole
+  number before its weight is applied.
 
-Structure
-- A category is a weighted group of evaluations: "Tests" at 60%, "Labs" at 40%.
-- Category weights MUST add up to 100.  Adjust if the syllabus is ambiguous.
-- "weighted_evaluations": true when the evaluations inside a category carry
-  different weights ("the first report is worth 20%, the other two 40% each").
-  Then every evaluation needs a "weight" and they MUST add up to 100.  When it
-  is false, leave every evaluation "weight" as null and they are averaged
-  equally.
-- "drop_lowest": how many of the worst grades the category discards.  0 if the
-  syllabus does not offer it.
-- "averaging_method": "geometric" only when the syllabus literally asks for a
-  geometric mean, which punishes a single low grade far more than the usual
-  average.  Otherwise "arithmetic".
-- "round_before_weighting": true when the category average is rounded to a
-  whole number before its weight is applied.
-- "credits" is the course's credit value (SCT, ECTS, or whatever the
-  institution uses).  Null when the syllabus does not state it.
+MINIMUMS
+A minimum is something to meet apart from the average. There are three, each
+with its consequence:
+- "minimum_average" with "on_minimum_not_met": the category average.
+- "minimum_per_evaluation" with "on_min_per_eval_not_met": EVERY evaluation.
+- "minimum_one_eval" with "on_min_one_eval_not_met": AT LEAST ONE evaluation.
 
-Minimums, and what breaking one does
-- "minimum_average"        — the category must average at least this.
-- "minimum_per_evaluation" — EVERY evaluation must reach at least this.
-- "minimum_one_eval"       — AT LEAST ONE evaluation must reach this.
-  Each has a matching "on_..._not_met" saying what breaking it means:
-  * "final_equals_average" — the final grade becomes that category's average.
-  * "requires_global"      — the student must sit the global exam.
-  * "fail_course"          — the course is failed outright.
-  * "cap_final_grade"      — the course can no longer exceed "cap_final_grade".
-    Use it for wording like "if the tests average 50 or less, the final grade
-    is capped at 54": the student is not failed outright, they simply cannot
-    climb past the ceiling.  Always set "cap_final_grade" alongside it.
-- Set an action only when the syllabus states the matching minimum; otherwise
-  leave "final_equals_average".  Read the wording carefully: "must average 50
-  to pass the course" is fail_course, while "must average 50 or go to the
-  global" is requires_global.  Getting this wrong changes whether the student
-  is told they passed.
+Reaching a minimum meets it. "If the average is 50 or less" is broken by a 50,
+so the minimum is 51.
 
-Global / recovery exam
+In Kalk, breaking a minimum always fails the course, unless the global exam can
+be taken. The consequence says with which grade:
+- "final_equals_average": the final grade is that category's average.
+- "cap_final_grade": the final grade is the calculated one, but no higher than
+  the "cap_final_grade" field, which is required in this case.
+- "requires_global": the student has to sit the global exam.
+- "fail_course": fails with a 0.
+
+How to choose, with 55 to pass:
+- "If midterms average under 45, that average is the final grade":
+  minimum_average 45, on_minimum_not_met "final_equals_average".
+- "Whoever does not meet it fails with 54", or "fails" with no grade given:
+  "cap_final_grade", with cap_final_grade at 54, a point below passing.
+- "Must average 50 or sit the global": "requires_global".
+- "Fails with the lowest grade" or "with 0": "fail_course".
+Without a minimum, leave its value null and its consequence as
+"final_equals_average": it has no effect.
+
+GLOBAL EXAM
+The one taken only by those who did not pass on their semester grades: a global,
+recovery or resit exam. An exam everyone takes does NOT go here: it is one more
+category, with its weight.
 - "policy":
-  * "none"            — there is no global / final exam.
-  * "weighted"        — final_grade = semester * X + global * Y.
-  * "replaces_worst"  — the global replaces the worst evaluation of a category.
-- "min_grade" is the minimum semester grade needed to be allowed to sit it.
-- "only_if_category_below" is for recovery exams reserved for students who did
-  badly, e.g. "only those whose reports average under 60".
-- "cap_if_passed" / "cap_if_failed" are ceilings the exam itself imposes,
-  e.g. "passing the retake caps the course at 55, failing it at 54".
+  * "none": there is none.
+  * "weighted": final grade = semester * semester_weight + global *
+    global_weight. They are fractions adding up to 1: 0.7 and 0.3.
+  * "replaces_worst": it replaces the worst grade of the category named in
+    "replaces_in_category".
+- "min_grade": semester grade needed to be allowed to sit it.
+- "only_if_category_below": only for those averaging under "below_average" in
+  that category.
+- "cap_if_passed" and "cap_if_failed": highest course grade after passing or
+  failing that exam. "Passing the resit gives a 55" is cap_if_passed 55.
+- With exemptions ("70 or more skips the exam"), the exam is a normal category
+  and the exemption goes in "notes".
 
-Attendance and prerequisites
-- "attendance.required_percent" is the minimum attendance the syllabus demands.
-  Use "fails_course" when falling short means failing regardless of grades,
-  "warn_only" when the syllabus only mentions it.
-- "requires_categories" lists categories that must be completed before this one
-  may be sat, e.g. "you may only sit the test after the 4 quizzes and 4
-  assignments".  It changes no grade — Kalk only warns.
+OTHER DETAILS
+- "credits": the course's credits (SCT, ECTS or whatever the university uses), as
+  a whole number.
+- "required_percent": minimum attendance. "if_not_met" is "fails_course" when
+  missing it fails the course, and "warn_only" when it is only mentioned.
+- "requires_categories": categories to complete before this one may be taken. It
+  changes no grade: Kalk only shows it.
 
-When the syllabus does not fit
-- If a rule cannot be expressed with these fields, choose the closest option
-  that is not more optimistic than the real rule, and leave the rest null.
-  Never invent field names: anything outside this schema is discarded.
+WHAT DOES NOT FIT
+If a rule cannot be expressed, use the closest option that is not more
+optimistic than the real one, and explain it in "notes" in a sentence. Bonus
+points, exemptions, make-up tests and anything you assumed go there. With
+nothing to say, "notes" is [].
 
-Example 1 — a straightforward course, most rules unused:
-{"schema_version":1,"name":"Calculus 1","passing_grade":55,"credits":5,"attendance":{"required_percent":null,"if_not_met":"warn_only"},"global_exam":{"policy":"weighted","semester_weight":0.7,"global_weight":0.3,"min_grade":null,"only_if_category_below":null,"cap_if_passed":null,"cap_if_failed":null},"categories":[{"name":"Tests","weight":60,"drop_lowest":1,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"C1","grade":null,"weight":null},{"name":"C2","grade":null,"weight":null},{"name":"C3","grade":null,"weight":null}]},{"name":"Labs","weight":40,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"Lab 1","grade":null,"weight":null},{"name":"Lab 2","grade":null,"weight":null},{"name":"Lab 3","grade":null,"weight":null}]}]}
+CHECK BEFORE ANSWERING
+1. Category weights add up to 100.
+2. Where "weighted_evaluations" is true, the weights of its evaluations add up
+   to 100.
+3. Every minimum has the consequence the syllabus gives it, and every
+   "cap_final_grade" consequence has its value.
+4. Every grade, minimum and cap is on the 0-100 scale.
+5. Whatever you assumed or could not fit is in "notes".
 
-Example 2 — a course that uses the harder rules.  Note that a rule and its
-action always travel together, and that "cap_final_grade" is only meaningful
-next to an action that names it:
-{"schema_version":1,"name":"Laboratorio de Comunicaciones","passing_grade":55,"credits":3,"attendance":{"required_percent":85,"if_not_met":"fails_course"},"global_exam":{"policy":"weighted","semester_weight":0.7,"global_weight":0.3,"min_grade":40,"only_if_category_below":{"category":"Informes","below_average":60},"cap_if_passed":55,"cap_if_failed":54},"categories":[{"name":"Informes","weight":60,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":40,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"requires_global","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":true,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"Informe 1","grade":72,"weight":20},{"name":"Informe 2","grade":null,"weight":40},{"name":"Informe 3","grade":null,"weight":40}]},{"name":"Controles","weight":40,"drop_lowest":0,"minimum_average":51,"minimum_per_evaluation":null,"minimum_one_eval":60,"on_minimum_not_met":"cap_final_grade","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"fail_course","cap_final_grade":54,"requires_categories":["Informes"],"weighted_evaluations":false,"averaging_method":"geometric","round_before_weighting":true,"evaluations":[{"name":"Q1","grade":48,"weight":null},{"name":"Q2","grade":null,"weight":null}]}]}
+EXAMPLE 1. "Three midterms (70%) and quizzes (30%), dropping the worst. Whoever does not pass may sit a global worth 30%."
+{"schema_version":1,"name":"Calculus 1","passing_grade":55,"credits":5,"attendance":{"required_percent":null,"if_not_met":"warn_only"},"global_exam":{"policy":"weighted","semester_weight":0.7,"global_weight":0.3,"replaces_in_category":null,"min_grade":null,"only_if_category_below":null,"cap_if_passed":null,"cap_if_failed":null},"categories":[{"name":"Midterms","weight":70,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"M1","grade":null,"weight":null},{"name":"M2","grade":null,"weight":null},{"name":"M3","grade":null,"weight":null}]},{"name":"Quizzes","weight":30,"drop_lowest":1,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[]}],"notes":["The syllabus does not say how many quizzes there are: add them in Kalk."]}
+
+EXAMPLE 2. A course with the harder rules. Each minimum travels with its consequence.
+{"schema_version":1,"name":"Laboratorio de Comunicaciones","passing_grade":55,"credits":3,"attendance":{"required_percent":85,"if_not_met":"fails_course"},"global_exam":{"policy":"weighted","semester_weight":0.7,"global_weight":0.3,"replaces_in_category":null,"min_grade":40,"only_if_category_below":{"category":"Informes","below_average":60},"cap_if_passed":55,"cap_if_failed":54},"categories":[{"name":"Informes","weight":60,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":40,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"requires_global","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":true,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"Informe 1","grade":72,"weight":20},{"name":"Informe 2","grade":null,"weight":40},{"name":"Informe 3","grade":null,"weight":40}]},{"name":"Controles","weight":40,"drop_lowest":0,"minimum_average":51,"minimum_per_evaluation":null,"minimum_one_eval":60,"on_minimum_not_met":"cap_final_grade","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"fail_course","cap_final_grade":54,"requires_categories":["Informes"],"weighted_evaluations":false,"averaging_method":"geometric","round_before_weighting":true,"evaluations":[{"name":"Q1","grade":48,"weight":null},{"name":"Q2","grade":null,"weight":null}]}],"notes":["Kalk cannot represent the bonus points for participation."]}
+
+EXAMPLE 3. A 1-7 scale: "Tests 60% (T1 25%, T2 35%), workshop 40%. 4.0 passes. Averaging under 3.5 in tests fails the course. The resit replaces the worst test."
+{"schema_version":1,"name":"General Physics","passing_grade":50,"credits":null,"attendance":{"required_percent":null,"if_not_met":"warn_only"},"global_exam":{"policy":"replaces_worst","semester_weight":null,"global_weight":null,"replaces_in_category":"Tests","min_grade":null,"only_if_category_below":null,"cap_if_passed":null,"cap_if_failed":null},"categories":[{"name":"Tests","weight":60,"drop_lowest":0,"minimum_average":41.67,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"cap_final_grade","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":49,"requires_categories":[],"weighted_evaluations":true,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"T1","grade":null,"weight":41.67},{"name":"T2","grade":null,"weight":58.33}]},{"name":"Workshop","weight":40,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"Workshop","grade":null,"weight":null}]}],"notes":["Grades converted from the 1-7 scale: 4.0 is 50 here.","I assumed the workshop has a single grade."]}
 "#,
 
     // Semesters
@@ -460,6 +498,9 @@ next to an action that names it:
     not_needed: "not needed",
     with_grade: "With",
     minimum: "min.",
+    import_notes: "Notes from the AI",
+    global_only_below: "Only for whoever averages under",
+    global_caps: "Highest grade with the global",
     metric_goal: "Goal",
     path_secured: "Passing even with zeros ahead",
     effort_on_track: "On track",

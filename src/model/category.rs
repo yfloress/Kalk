@@ -152,6 +152,20 @@ pub struct CategoryRules {
 }
 
 impl CategoryRules {
+    /// Lift every minimum whose only consequence is sitting the global exam.
+    pub(super) fn waive_required_global(&mut self) {
+        let required = MinimumNotMetAction::RequiresGlobal;
+        if self.on_minimum_not_met == required {
+            self.minimum_average = None;
+        }
+        if self.on_min_per_eval_not_met == required {
+            self.minimum_per_evaluation = None;
+        }
+        if self.on_min_one_eval_not_met == required {
+            self.minimum_one_eval = None;
+        }
+    }
+
     /// Returns true if all rules are at their defaults (no special behavior).
     pub fn is_default(&self) -> bool {
         self.minimum_average.is_none()

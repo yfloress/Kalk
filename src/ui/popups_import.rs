@@ -289,6 +289,7 @@ fn preview_body(app: &App) -> Paragraph<'static> {
     // The global policy moves the final grade as much as any category weight,
     // so it has to be visible before the user confirms.
     lines.push(global_line(course, m, t));
+    lines.extend(global_conditions(course, m, t));
 
     if let Some(required) = course.attendance.required_percent {
         let consequence = match course.attendance.action {
@@ -305,6 +306,24 @@ fn preview_body(app: &App) -> Paragraph<'static> {
                 Style::default().fg(t.status_override),
             ),
         ]));
+    }
+
+    // -- What the AI could not settle ----------------------------------------
+    if !app.import_notes.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::styled(
+            m.import_notes,
+            Style::default()
+                .fg(t.status_warn)
+                .add_modifier(Modifier::BOLD),
+        ));
+        lines.extend(app.import_notes.iter().map(|note| {
+            Line::styled(
+                format!("  \u{b7} {note}"),
+                Style::default().fg(t.text_primary),
+            )
+        }));
+        lines.push(Line::from(""));
     }
 
     // -- Weight summary ------------------------------------------------------
@@ -479,10 +498,15 @@ fn global_line(course: &Course, m: &Messages, t: &Theme) -> Line<'static> {
             Line::from(spans)
         }
         GlobalExamPolicy::ReplacesWorstGrade => {
+            let target = course
+                .global_target_category
+                .and_then(|idx| course.categories.get(idx))
+                .map(|category| format!(" {} {}", m.metric_in, category.name))
+                .unwrap_or_default();
             let mut spans = vec![
                 label,
                 Span::styled(
-                    m.global_policy_replaces.to_string(),
+                    format!("{}{target}", m.global_policy_replaces),
                     Style::default().fg(t.status_override),
                 ),
             ];
@@ -490,6 +514,33 @@ fn global_line(course: &Course, m: &Messages, t: &Theme) -> Line<'static> {
             Line::from(spans)
         }
     }
+}
+
+/// Who may sit the global exam and what it can lead to, one line each.
+fn global_conditions(course: &Course, m: &Messages, t: &Theme) -> Vec<Line<'static>> {
+    let mut conditions = Vec::new();
+    if let Some(threshold) = &course.global_eligibility.only_if_category_below
+        && let Some(category) = course.categories.get(threshold.category_idx)
+    {
+        conditions.push(format!(
+            "{} {:.0} {} {}",
+            m.global_only_below, threshold.average, m.metric_in, category.name
+        ));
+    }
+    let caps: Vec<String> = [
+        (m.passed, course.global_outcome.cap_if_passed),
+        (m.failed, course.global_outcome.cap_if_failed),
+    ]
+    .into_iter()
+    .filter_map(|(verdict, cap)| cap.map(|cap| format!("{verdict} {cap:.0}")))
+    .collect();
+    if !caps.is_empty() {
+        conditions.push(format!("{}: {}", m.global_caps, caps.join(" \u{b7} ")));
+    }
+    conditions
+        .into_iter()
+        .map(|text| Line::styled(format!("  {text}"), Style::default().fg(t.status_override)))
+        .collect()
 }
 
 fn push_min_grade(spans: &mut Vec<Span<'static>>, course: &Course, m: &Messages, t: &Theme) {

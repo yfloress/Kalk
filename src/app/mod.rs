@@ -272,6 +272,8 @@ pub struct App {
     /// Whether the parsed course was renamed because of a name collision
     /// (so the preview can show a note).
     pub import_renamed_from: Option<String>,
+    /// What the AI warned about, shown in the preview.
+    pub import_notes: Vec<String>,
     /// Cached weight sum from the parsed schema (for the preview banner).
     pub import_total_weight: f64,
     /// Cached evaluation count from the parsed schema.
@@ -364,6 +366,7 @@ impl Default for App {
             import_editor: Default::default(),
             import_parsed: None,
             import_renamed_from: None,
+            import_notes: Vec::new(),
             import_total_weight: 0.0,
             import_total_evals: 0,
             backup_path: String::new(),

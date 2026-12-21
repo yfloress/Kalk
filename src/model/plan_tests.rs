@@ -49,6 +49,7 @@ impl Dice {
         }
         if self.one_in(2) {
             course.global_policy = if self.one_in(3) {
+                course.global_target_category = self.one_in(2).then_some(weights.len() - 1);
                 GlobalExamPolicy::ReplacesWorstGrade
             } else {
                 GlobalExamPolicy::Weighted {
@@ -370,4 +371,30 @@ fn breaking_a_rule_with_a_passing_average_fails_with_the_grade_just_below() {
 
     course.categories[0].evaluations[0].grade = Some(40.0);
     assert_eq!(course.final_grade(), Some(40.0));
+}
+
+#[test]
+fn an_exam_that_replaces_the_worst_grade_can_meet_the_minimum_it_broke() {
+    // Tests average 40 of a minimum of 50; the rest is excellent.
+    let mut course = two_categories();
+    course.categories[0].evaluations = vec![
+        Evaluation::with_grade("T1".to_string(), 20.0),
+        Evaluation::with_grade("T2".to_string(), 60.0),
+    ];
+    course.categories[1].evaluations = vec![Evaluation::with_grade("W".to_string(), 100.0)];
+    course.categories[0].rules.minimum_average = Some(50.0);
+    course.categories[0].rules.on_minimum_not_met = MinimumNotMetAction::CapFinalGrade;
+    course.categories[0].rules.cap_final_grade = Some(54.0);
+    course.global_policy = GlobalExamPolicy::ReplacesWorstGrade;
+    course.global_target_category = Some(0);
+
+    assert_eq!(course.final_grade(), Some(54.0));
+    let PathToPass::GlobalExam { plan } = course.path_to_pass() else {
+        panic!("{:?}", course.path_to_pass());
+    };
+    assert_eq!(plan.grade_for(Pending::GlobalExam), Some(40.0));
+
+    course.global_exam_grade = Some(40.0);
+    assert_eq!(course.outcome(), CourseOutcome::Passing);
+    assert_eq!(course.final_grade(), Some(70.0));
 }

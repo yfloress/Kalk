@@ -380,20 +380,26 @@ impl Course {
             }
         }
 
+        // Replacing a grade already recalculated the rules, ceilings included.
+        let from_rules = ceiling;
+        let mut after_global =
+            ceiling.filter(|_| self.global_policy != GlobalExamPolicy::ReplacesWorstGrade);
         // The global's own ceiling depends on whether it was passed.
         if let Some(after) = result.grade_after_global {
-            let from_global = if self.is_passing_grade(after) {
+            let from_exam = if self.is_passing_grade(after) {
                 self.global_outcome.cap_if_passed
             } else {
                 self.global_outcome.cap_if_failed
             };
-            if let Some(cap) = from_global {
-                ceiling = Some(ceiling.map_or(cap, |current: f64| current.min(cap)));
+            if let Some(cap) = from_exam {
+                after_global = Some(after_global.map_or(cap, |current: f64| current.min(cap)));
             }
         }
 
-        if let Some(cap) = ceiling {
+        if let Some(cap) = from_rules {
             result.grade = result.grade.min(cap);
+        }
+        if let Some(cap) = after_global {
             result.grade_after_global = result.grade_after_global.map(|g| g.min(cap));
         }
     }
@@ -560,6 +566,15 @@ impl Course {
             needs_global = true;
         }
 
+        // A ceiling below passing fails the course whatever the average. An exam
+        // that replaces a grade can lift it, so it is there for that too.
+        if !needs_global
+            && self.global_policy == GlobalExamPolicy::ReplacesWorstGrade
+            && failed_minimums.iter().any(|f| self.caps_below_passing(f))
+        {
+            needs_global = true;
+        }
+
         // Compute post-global grade if a global exam grade has been entered
         let grade_after_global = self.compute_grade_after_global(normal_grade);
 
@@ -654,6 +669,14 @@ impl Course {
         Some(result.grade_after_global.unwrap_or(result.grade))
     }
 
+    fn caps_below_passing(&self, failure: &FailedMinimum) -> bool {
+        failure.action == MinimumNotMetAction::CapFinalGrade
+            && self.categories[failure.category_idx]
+                .rules
+                .cap_final_grade
+                .is_some_and(|cap| !self.is_passing_grade(cap))
+    }
+
     /// Best grade of a failed course: a rule broken with a passing average
     /// still fails, by a point.
     fn highest_failing_grade(&self) -> f64 {
@@ -664,14 +687,17 @@ impl Course {
     /// global exam only if it was needed and taken.
     pub(super) fn passes(&self) -> bool {
         let result = self.compute_grade();
+        if result.needs_global
+            && let Some(replaced) = self.with_worst_replaced()
+        {
+            let grade = result.grade_after_global;
+            return replaced.passes() && grade.is_some_and(|grade| self.is_passing_grade(grade));
+        }
         let blocked = result.failed_minimums.iter().any(|f| match f.action {
             MinimumNotMetAction::FailCourse | MinimumNotMetAction::FinalEqualsAverage => true,
             // Otherwise what counts is how the exam goes.
             MinimumNotMetAction::RequiresGlobal => self.global_policy == GlobalExamPolicy::None,
-            MinimumNotMetAction::CapFinalGrade => self.categories[f.category_idx]
-                .rules
-                .cap_final_grade
-                .is_some_and(|cap| !self.is_passing_grade(cap)),
+            MinimumNotMetAction::CapFinalGrade => self.caps_below_passing(f),
         });
         let grade = if result.needs_global {
             result.grade_after_global

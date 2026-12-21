@@ -157,6 +157,7 @@ impl App {
                 };
                 self.import_total_weight = crate::app::import::total_weight(&schema);
                 self.import_total_evals = crate::app::import::total_evaluations(&schema);
+                self.import_notes = schema.notes;
                 self.import_parsed = Some(course);
                 self.import_preview_scroll = 0;
                 self.import_renamed_from = renamed_from;

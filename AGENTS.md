@@ -39,6 +39,9 @@ This repo follows a clean modular architecture with strict separation of concern
 - **Ceilings are applied in one place.** `Course::apply_ceilings` lowers the
   grade for `CapFinalGrade` rules, global-exam caps and attendance shortfalls,
   wrapping `compute_grade` so every path through it is covered.
+- **The import prompt and `ImportSchema` must say the same.** A new rule needs its
+  field in the schema, in `share.rs`, in both prompts (shape and explanation) and
+  in the preview; tests compare the prompts with the schema.
 - **There is one solver for "what do I need": `model/plan.rs`.** It tries grades
   against `Course::passes()`, the same verdict shown on screen, and never does
   algebra on the rules. Never add a second way to compute a needed grade: a new
