@@ -28,7 +28,7 @@ use crate::model::{
 };
 
 use super::numbers::{InvalidNumber, format_grade, parse_percent};
-use super::{App, InputField, Screen};
+use super::{App, Focus, InputField, Screen};
 
 impl App {
     // =========================================================================
@@ -399,6 +399,7 @@ impl App {
                     course.categories.push(category);
                     self.selected_category = Some(course.categories.len() - 1);
                     self.selected_evaluation = None;
+                    self.focus = Focus::Categories;
                 }
             }
             Screen::EditingCategory { is_new: false } => {
@@ -505,6 +506,7 @@ impl App {
                     eval.weight = eval_weight;
                     category.evaluations.push(eval);
                     self.selected_evaluation = Some(category.evaluations.len() - 1);
+                    self.focus = Focus::Evaluations;
                 }
             }
             Screen::EditingEvaluation { is_new: false } => {
@@ -534,9 +536,9 @@ impl App {
 
     pub fn request_delete(&mut self) {
         let can_delete = match self.focus {
-            super::Focus::Courses => self.selected_course.is_some(),
-            super::Focus::Categories => self.selected_category.is_some(),
-            super::Focus::Evaluations => self.selected_evaluation.is_some(),
+            Focus::Courses => self.selected_course.is_some(),
+            Focus::Categories => self.selected_category.is_some(),
+            Focus::Evaluations => self.selected_evaluation.is_some(),
         };
         if can_delete {
             self.screen = Screen::ConfirmDelete;
@@ -547,7 +549,7 @@ impl App {
         // Snapshot for undo (delete is the canonical destructive action).
         self.push_undo();
         match self.focus {
-            super::Focus::Courses => {
+            Focus::Courses => {
                 if let Some(idx) = self.selected_course {
                     self.courses_mut().remove(idx);
                     self.selected_course = if self.courses().is_empty() {
@@ -558,7 +560,7 @@ impl App {
                     self.reset_category_selection();
                 }
             }
-            super::Focus::Categories => {
+            Focus::Categories => {
                 if let Some(course_idx) = self.selected_course
                     && let Some(cat_idx) = self.selected_category
                     && let Some(course) = self.courses_mut().get_mut(course_idx)
@@ -572,7 +574,7 @@ impl App {
                     self.selected_evaluation = None;
                 }
             }
-            super::Focus::Evaluations => {
+            Focus::Evaluations => {
                 if let Some(course_idx) = self.selected_course
                     && let Some(cat_idx) = self.selected_category
                     && let Some(eval_idx) = self.selected_evaluation
@@ -588,6 +590,7 @@ impl App {
                 }
             }
         }
+        self.settle_cursor();
         self.screen = Screen::Main;
         self.dismiss_status();
         self.persist();

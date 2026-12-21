@@ -26,77 +26,66 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Padding, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 use super::big_number::{BIG_ROWS, big_number};
-use super::helpers::{fmt_grade, focused_border_style, format_weight_validation, truncate};
-use super::owl::{OWL_WIDTH, draw_owl};
+use super::helpers::{fmt_grade, format_weight_validation, truncate};
+use super::owl::{Mood, OWL_WIDTH, draw_owl};
+use super::scale::{BLOCK, scale};
 use super::theme::theme;
 use super::transitions::Motion;
-use crate::app::{App, Focus};
+use crate::app::App;
 use crate::i18n::Messages;
-use crate::model::{Course, Effort, MAX_GRADE, PathToPass, WeightValidation};
+use crate::model::{Course, Effort, PathToPass, WeightValidation};
 
-/// Column height from which the bar fits without crowding the categories.
-const BAR_MIN_HEIGHT: u16 = 24;
-/// Column width from which the big digits leave room for words beside them.
-const DIGITS_MIN_WIDTH: u16 = 30;
+/// Panel height from which the bar fits without crowding the list under it.
+const BAR_MIN_HEIGHT: u16 = 22;
+/// Widest the summary grows; past it, the owl would leave the text behind.
+pub(super) const MAX_WIDTH: u16 = 76;
+/// Width from which the big digits leave room for words beside them.
+const DIGITS_MIN_WIDTH: u16 = 26;
 
 /// Columns between the text and the owl.
 const OWL_GAP: u16 = 2;
 
-const FILLED: &str = "\u{2588}";
-const REACHABLE: &str = "\u{2592}";
-const BEYOND: &str = "\u{2591}";
-const GOAL: &str = "\u{2503}";
 const SEPARATOR: &str = " \u{b7} ";
 
-/// Rows the summary takes out of a categories column of size `column`.
+/// Rows the summary takes at the top of a course panel with this inside.
 ///
 /// The needed grade stays big at every size; what a short terminal gives up
 /// is the bar, whose figures are written out anyway.
-pub(super) fn summary_height(column: Rect) -> u16 {
-    // Borders, digits and figures; then the bar and the row that sets it apart.
-    let rows = 2 + BIG_ROWS + 1;
-    if has_bar(column) { rows + 2 } else { rows }
+pub(super) fn summary_height(panel: Rect) -> u16 {
+    // Digits and figures; then the bar and the row that sets it apart.
+    if panel.height >= BAR_MIN_HEIGHT {
+        BIG_ROWS + 3
+    } else {
+        BIG_ROWS + 1
+    }
 }
 
-fn has_bar(column: Rect) -> bool {
-    column.height >= BAR_MIN_HEIGHT
-}
-
-/// Draw the summary of `course` at the top of the categories column.
+/// Draw the summary of `course` in `area`, sized by [`summary_height`].
 pub(super) fn draw_course_summary(
     frame: &mut Frame,
     app: &App,
     course: &Course,
     motion: &Motion,
-    column: Rect,
+    area: Rect,
 ) {
     let m = app.messages();
-    let area = Rect {
-        height: summary_height(column).min(column.height),
-        ..column
+    let inner = Rect {
+        width: area.width.min(MAX_WIDTH),
+        ..area
     };
     let path = course.path_to_pass();
     let color = path_color(&path);
 
-    let block = Block::default()
-        .title(format!(" {} ", course.name))
-        .borders(Borders::ALL)
-        .border_type(theme().border_type)
-        .border_style(focused_border_style(app.focus == Focus::Categories))
-        .padding(Padding::horizontal(1));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
     let answer = Answer::new(course, &path, m);
     let details = detail_segments(course, &path, m);
-    let scale_rows = if has_bar(column) { 2 } else { 1 };
+    let scale_rows = if inner.height > BIG_ROWS + 1 { 2 } else { 1 };
     let rows = Layout::vertical([Constraint::Min(0), Constraint::Length(scale_rows)]).split(inner);
 
-    if column.width >= DIGITS_MIN_WIDTH {
+    if inner.width >= DIGITS_MIN_WIDTH {
         // With nothing left to ask for, the grade itself is the news.
         let number = answer.number.or(motion
             .grade
@@ -108,7 +97,13 @@ pub(super) fn draw_course_summary(
         let note = note(course, &path, m);
         let needed = caption.width().max(note.as_ref().map_or(0, Span::width)) as u16;
         if text_area.width >= needed + OWL_GAP + OWL_WIDTH {
-            draw_owl(frame, course, &path, color, motion.hopping, rows[0]);
+            draw_owl(
+                frame,
+                Mood::of(course, &path),
+                color,
+                motion.hopping,
+                rows[0],
+            );
             text_area.width -= OWL_GAP + OWL_WIDTH;
         }
 
@@ -200,7 +195,12 @@ pub(super) fn needed_scope(course: &Course, open: usize, m: &Messages) -> String
 
 /// Draw `number` in big digits at the left of `area` and return what is left
 /// of it for the text.
-fn draw_number(frame: &mut Frame, number: Option<f64>, color: Color, area: Rect) -> Rect {
+pub(super) fn draw_number(
+    frame: &mut Frame,
+    number: Option<f64>,
+    color: Color,
+    area: Rect,
+) -> Rect {
     let digits = number.map(|n| big_number(n as u32)).unwrap_or_default();
     let digits_width = digits.first().map_or(0, |row| row.width() as u16 + 3);
     let columns =
@@ -297,7 +297,7 @@ fn note(course: &Course, path: &PathToPass, m: &Messages) -> Option<Span<'static
     ))
 }
 
-fn path_color(path: &PathToPass) -> Color {
+pub(super) fn path_color(path: &PathToPass) -> Color {
     let t = theme();
     match path {
         PathToPass::NoEvaluations => t.text_muted,
@@ -342,64 +342,8 @@ fn draw_scale(
         return;
     }
 
-    let mut bar = scale_bar(shown, course.passing_grade, ceiling, width);
-    for (span, color) in
-        bar.spans
-            .iter_mut()
-            .zip([color, theme().text_secondary, theme().text_muted])
-    {
-        span.style = span.style.fg(color);
-    }
-    mark_goal(&mut bar, course.passing_grade, width);
-
+    let bar = scale(shown, course.passing_grade, ceiling, color, BLOCK, width);
     frame.render_widget(Paragraph::new(vec![bar, figures]), area);
-}
-
-/// Three runs of cells: earned, still reachable, and out of reach.
-fn scale_bar(grade: f64, goal: f64, ceiling: f64, width: usize) -> Line<'static> {
-    let earned = grade_cell(grade, width);
-    // The goal is a cell of its own, so a grade short of it never covers it.
-    let earned = if grade < goal {
-        earned.min(goal_cell(goal, width))
-    } else {
-        earned
-    };
-    let reachable = grade_cell(ceiling, width).max(earned);
-    Line::from(vec![
-        Span::raw(FILLED.repeat(earned)),
-        Span::raw(REACHABLE.repeat(reachable - earned)),
-        Span::raw(BEYOND.repeat(width - reachable)),
-    ])
-}
-
-/// Replace the cell where passing starts with a marker.
-fn mark_goal(bar: &mut Line<'static>, goal: f64, width: usize) {
-    let mut before = goal_cell(goal, width);
-    for i in 0..bar.spans.len() {
-        let cells = bar.spans[i].content.chars().count();
-        if before < cells {
-            let run = bar.spans.remove(i);
-            let symbol: String = run.content.chars().take(1).collect();
-            let marker = Span::styled(GOAL, bold(theme().text_primary));
-            let split = [
-                Span::styled(symbol.repeat(before), run.style),
-                marker,
-                Span::styled(symbol.repeat(cells - before - 1), run.style),
-            ];
-            bar.spans.splice(i..i, split);
-            return;
-        }
-        before -= cells;
-    }
-}
-
-fn grade_cell(grade: f64, width: usize) -> usize {
-    let cells = grade.clamp(0.0, MAX_GRADE) / MAX_GRADE * width as f64;
-    (cells.round() as usize).min(width)
-}
-
-fn goal_cell(goal: f64, width: usize) -> usize {
-    grade_cell(goal, width).min(width.saturating_sub(1))
 }
 
 fn scale_figures(
@@ -450,7 +394,7 @@ fn scale_figures(
 
 /// Join `segments` with dots, dropping from the right whatever does not fit:
 /// a missing figure is better than half of one.
-fn joined(segments: Vec<Span<'static>>, width: usize) -> Line<'static> {
+pub(super) fn joined(segments: Vec<Span<'static>>, width: usize) -> Line<'static> {
     let mut line = Line::default();
     for segment in segments {
         if line.spans.is_empty() {
@@ -477,37 +421,6 @@ mod tests {
 
     fn text(line: &Line) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
-    }
-
-    fn marked(grade: f64, goal: f64, ceiling: f64, width: usize) -> String {
-        let mut bar = scale_bar(grade, goal, ceiling, width);
-        mark_goal(&mut bar, goal, width);
-        text(&bar)
-    }
-
-    #[test]
-    fn the_bar_places_grade_goal_and_ceiling() {
-        assert_eq!(marked(30.0, 60.0, 80.0, 10), "███▒▒▒┃▒░░");
-        assert_eq!(marked(80.0, 60.0, 100.0, 10), "██████┃█▒▒");
-    }
-
-    #[test]
-    fn the_bar_always_fills_its_width_and_shows_the_goal() {
-        for width in 1..=60 {
-            for grade in [0.0, 54.4, 55.0, 100.0] {
-                for goal in [0.0, 55.0, 100.0] {
-                    let bar = marked(grade, goal, 100.0, width);
-                    assert_eq!(bar.chars().count(), width);
-                    assert_eq!(bar.matches(GOAL).count(), 1, "{bar}");
-                }
-            }
-        }
-        assert_eq!(marked(50.0, 55.0, 100.0, 0), "");
-    }
-
-    #[test]
-    fn a_grade_just_short_of_the_goal_does_not_reach_past_it() {
-        assert!(!marked(54.0, 55.0, 54.0, 10).ends_with(FILLED));
     }
 
     #[test]

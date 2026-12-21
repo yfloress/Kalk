@@ -28,13 +28,14 @@ use ratatui::{
 };
 
 use crate::app::App;
+use crate::model::cumulative_average;
 
+use super::dashboard::draw_dashboard;
 use super::empty_state::draw_empty_state;
 use super::helpers::{
     centered_rows, draw_scrollbar, focused_border_style, render_delete_confirmation,
-    render_input_field,
+    render_input_field, truncate,
 };
-use super::home_metrics::draw_metrics;
 use super::icons::icons;
 use super::keyhints::{render_hint, styled_keybindings};
 use super::surfaces::popup_block;
@@ -43,22 +44,27 @@ use super::transitions::Motion;
 use super::wordmark::{WORDMARK_HEIGHT, WORDMARK_WIDTH, draw_wordmark};
 
 pub fn draw_home(frame: &mut Frame, app: &App, motion: &Motion) {
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(0),
-            Constraint::Length(super::panels::footer_height(app, frame.area())),
-        ])
-        .split(frame.area());
+    let [semesters, dashboard, footer] = home_areas(app, frame.area());
+    draw_semester_list(frame, app, semesters);
+    draw_dashboard(frame, app, motion, dashboard);
+    draw_home_footer(frame, app, footer);
+}
 
-    let columns = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(28), Constraint::Min(0)])
-        .split(chunks[0]);
+/// The semester list, the dashboard and the footer.
+fn home_areas(app: &App, area: Rect) -> [Rect; 3] {
+    let [body, footer] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(super::panels::footer_height(app, area)),
+    ])
+    .areas(area);
+    let [semesters, dashboard] =
+        Layout::horizontal([Constraint::Length(24), Constraint::Min(0)]).areas(body);
+    [semesters, dashboard, footer]
+}
 
-    draw_semester_list(frame, app, columns[0]);
-    draw_metrics(frame, app, motion, columns[1]);
-    draw_home_footer(frame, app, chunks[1]);
+/// The panel that shows the selected semester.
+pub(super) fn dashboard_panel(app: &App, area: Rect) -> Rect {
+    home_areas(app, area)[1]
 }
 
 fn draw_semester_list(frame: &mut Frame, app: &App, area: Rect) {
@@ -66,14 +72,26 @@ fn draw_semester_list(frame: &mut Frame, app: &App, area: Rect) {
     let t = theme();
     let ic = icons(app.use_nerd_fonts);
 
+    let width = usize::from(area.width)
+        .saturating_sub(3)
+        .saturating_sub(ic.highlight.chars().count());
+
     let items: Vec<ListItem> = app
         .semesters
         .iter()
         .map(|s| {
-            let count = s.courses.len();
+            let average = cumulative_average(std::slice::from_ref(s))
+                .map(|average| format!("{average:.0}"))
+                .unwrap_or_default();
+            // The averages line up against the right border.
+            let name = truncate(&s.name, width.saturating_sub(4));
+            let padding = width.saturating_sub(name.chars().count());
             Line::from(vec![
-                Span::styled(&s.name, Style::default().add_modifier(Modifier::BOLD)),
-                Span::styled(format!(" {}", count), Style::default().fg(t.text_muted)),
+                Span::styled(name, Style::default().add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    format!("{average:>padding$}"),
+                    Style::default().fg(t.text_secondary),
+                ),
             ])
         })
         .map(ListItem::new)

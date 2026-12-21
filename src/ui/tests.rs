@@ -548,23 +548,92 @@ fn an_empty_semester_says_how_to_start_from_any_panel() {
 }
 
 #[test]
-fn empty_categories_and_evaluations_offer_the_key_that_fills_them() {
+fn an_empty_category_or_course_offers_the_key_that_fills_it() {
     let mut app = app_with_course(Language::Spanish);
     app.courses_mut()[0].categories[0].evaluations.clear();
-    app.focus = Focus::Evaluations;
     let text = screen_text(&app, 120, 34);
-    assert!(text.contains(app.messages().empty_evaluations), "{text}");
-    // Both keys keep their labels even in a narrow panel.
-    for label in [app.messages().new_eval, app.messages().bulk_add] {
-        assert!(text.contains(&format!("] {label}")), "{text}");
-    }
+    assert!(text.contains(app.messages().no_evaluations), "{text}");
+    assert!(
+        text.contains(&format!("[n] {}", app.messages().new_eval)),
+        "{text}"
+    );
 
     app.courses_mut()[0].categories.clear();
     app.selected_category = None;
-    app.focus = Focus::Categories;
     let text = screen_text(&app, 120, 34);
     assert!(text.contains(app.messages().empty_categories), "{text}");
-    assert!(text.contains(&format!("[n] {}", app.messages().new_category)));
+    assert!(text.contains(&format!("[c] {}", app.messages().new_category)));
+}
+
+#[test]
+fn a_course_shows_every_category_with_its_evaluations_at_once() {
+    let mut app = app_with_course(Language::English);
+    let mut labs = Category::new("Labs".to_string(), 0.0);
+    labs.evaluations = vec![
+        Evaluation::with_grade("Lab one".to_string(), 81.0),
+        Evaluation::with_grade("Lab two".to_string(), 72.5),
+    ];
+    app.courses_mut()[0].categories.push(labs);
+    for (width, height) in [(80, 24), (120, 40)] {
+        let text = screen_text(&app, width, height);
+        for expected in ["Exams", "Midterm", "Final", "Labs", "Lab one", "81", "72.5"] {
+            assert!(
+                text.contains(expected),
+                "{width}x{height} {expected}\n{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_long_course_scrolls_to_keep_the_cursor_in_view() {
+    let mut app = app_with_course(Language::English);
+    app.courses_mut()[0].categories[0].evaluations = (0..60)
+        .map(|i| Evaluation::new(format!("Quiz {i}")))
+        .collect();
+    app.focus = Focus::Categories;
+    app.goto_last();
+    let text = screen_text(&app, 80, 24);
+    assert!(text.contains("Quiz 59"), "{text}");
+    assert!(!text.contains("Quiz 0 "), "{text}");
+}
+
+#[test]
+fn home_lists_the_hardest_course_first_and_names_it() {
+    for language in [Language::English, Language::Spanish] {
+        let mut app = app_with_course(language);
+        let mut easy = Course::new("Poetry".to_string(), 55.0);
+        let mut category = Category::new("Essays".to_string(), 100.0);
+        category.evaluations = vec![Evaluation::with_grade("One".to_string(), 90.0)];
+        easy.categories.push(category);
+        app.courses_mut().insert(0, easy);
+        app.screen = Screen::Home;
+        let m = app.messages();
+        for (width, height) in [(80, 24), (130, 50)] {
+            let text = screen_text(&app, width, height);
+            let headline = format!("{} Structural Mechanics", m.home_start_with);
+            assert!(text.contains(&headline), "{text}");
+            let hard = text.rfind("Structural Mechanics").unwrap();
+            assert!(hard < text.find("Poetry").unwrap(), "{text}");
+            assert!(
+                text.contains(&format!("69 {} Final", m.metric_in)),
+                "{text}"
+            );
+            assert!(text.contains(m.word_secured), "{text}");
+        }
+    }
+}
+
+#[test]
+fn home_survives_any_size() {
+    let mut app = app_with_course(Language::Spanish);
+    app.semesters.push(app.semesters[0].clone());
+    app.screen = Screen::Home;
+    for width in [0, 1, 10, 25, 40, 80, 200] {
+        for height in [0, 1, 4, 8, 24, 70] {
+            render(&app, width, height);
+        }
+    }
 }
 
 #[test]
@@ -573,7 +642,24 @@ fn the_wordmark_fills_a_tall_dashboard_and_yields_on_a_short_one() {
     app.screen = Screen::Home;
     let last_row = r"\|__| \|__|\|__|\|__|\|_______|\|__| \|__|";
     assert!(screen_text(&app, 120, 50).contains(last_row));
-    let short = screen_text(&app, 80, 24);
+    let short = screen_text(&app, 80, 18);
     assert!(!short.contains(last_row));
     assert!(short.contains("Structural Mechanics"));
+}
+
+#[test]
+fn categories_are_boxed_only_while_the_whole_course_fits() {
+    let mut app = app_with_course(Language::English);
+    let boxed = screen_text(&app, 120, 34);
+    assert!(
+        boxed.contains("\u{256d}\u{2500} Exams 100% \u{2500}"),
+        "{boxed}"
+    );
+
+    app.courses_mut()[0].categories[0].evaluations = (0..40)
+        .map(|i| Evaluation::new(format!("Quiz {i}")))
+        .collect();
+    let long = screen_text(&app, 120, 34);
+    assert!(!long.contains("\u{256d}\u{2500} Exams"), "{long}");
+    assert!(long.contains("Exams 100% \u{2500}"), "{long}");
 }

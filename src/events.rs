@@ -261,74 +261,50 @@ fn handle_main_keys(app: &mut App, key: KeyCode, modifiers: KeyModifiers) {
             if app.focus == Focus::Courses {
                 app.show_home();
             } else {
-                app.focus_left();
+                app.leave_detail();
             }
         }
-        KeyCode::Right | KeyCode::Char('l') => app.focus_right(),
+        KeyCode::Right | KeyCode::Char('l') if app.focus == Focus::Courses => app.enter_detail(),
 
         // Item navigation (up/down within current focus)
         KeyCode::Up | KeyCode::Char('k') => match app.focus {
             Focus::Courses => app.previous_course(),
-            Focus::Categories => app.previous_category(),
-            Focus::Evaluations => app.previous_evaluation(),
+            _ => app.move_in_detail(-1),
         },
         KeyCode::Down | KeyCode::Char('j') => match app.focus {
             Focus::Courses => app.next_course(),
-            Focus::Categories => app.next_category(),
-            Focus::Evaluations => app.next_evaluation(),
+            _ => app.move_in_detail(1),
         },
+        KeyCode::PageUp if app.focus != Focus::Courses => app.jump_category(false),
+        KeyCode::PageDown if app.focus != Focus::Courses => app.jump_category(true),
 
         // Jump to first / last item in current focus
         KeyCode::Home => app.goto_first(),
         KeyCode::End | KeyCode::Char('G') => app.goto_last(),
 
-        // Attendance belongs to the course, so it opens from the courses panel.
-        KeyCode::Char('a') if matches!(app.focus, Focus::Courses | Focus::Categories) => {
-            app.start_edit_attendance()
-        }
+        KeyCode::Char('a') => app.start_edit_attendance(),
 
         // Create new item. Without courses nothing else can be created, so the
         // focus does not matter.
         KeyCode::Char('n') if app.courses().is_empty() => app.start_new_course(),
         KeyCode::Char('n') => match app.focus {
             Focus::Courses => app.start_new_course(),
-            Focus::Categories => {
-                if app.is_on_virtual_global() {
-                    app.start_global_grade_entry();
-                } else {
-                    app.start_new_category();
-                }
-            }
-            Focus::Evaluations => {
-                if app.is_on_virtual_global() {
-                    app.start_global_grade_entry();
-                } else {
-                    app.start_new_evaluation();
-                }
-            }
+            _ if app.is_on_virtual_global() => app.start_global_grade_entry(),
+            _ if app.current_category().is_some() => app.start_new_evaluation(),
+            _ => app.start_new_category(),
         },
+        KeyCode::Char('c') => app.start_new_category(),
 
         // Edit selected item
         KeyCode::Enter => match app.focus {
             Focus::Courses => app.start_edit_course(),
-            Focus::Categories => {
-                if app.is_on_virtual_global() {
-                    app.start_global_grade_entry();
-                } else {
-                    app.start_edit_category();
-                }
-            }
-            Focus::Evaluations => {
-                if app.is_on_virtual_global() {
-                    app.start_global_grade_entry();
-                } else {
-                    app.start_edit_evaluation();
-                }
-            }
+            _ if app.is_on_virtual_global() => app.start_global_grade_entry(),
+            Focus::Categories => app.start_edit_category(),
+            Focus::Evaluations => app.start_edit_evaluation(),
         },
 
         // Typing a grade over an evaluation starts entering it
-        KeyCode::Char(digit) if digit.is_ascii_digit() && app.focus == Focus::Evaluations => {
+        KeyCode::Char(digit) if digit.is_ascii_digit() && app.focus != Focus::Courses => {
             app.start_quick_grade(digit);
         }
 
@@ -348,7 +324,7 @@ fn handle_main_keys(app: &mut App, key: KeyCode, modifiers: KeyModifiers) {
         }
 
         // Enter global exam grade
-        KeyCode::Char('g') if app.focus == Focus::Courses && app.current_course().is_some() => {
+        KeyCode::Char('g') if app.current_course().is_some() => {
             app.start_global_grade_entry();
         }
 
@@ -366,7 +342,7 @@ fn handle_main_keys(app: &mut App, key: KeyCode, modifiers: KeyModifiers) {
         KeyCode::Char('s') => app.toggle_simulation(),
 
         // Paste the yanked evaluation into the current category
-        KeyCode::Char('p') if app.focus == Focus::Evaluations && !app.is_on_virtual_global() => {
+        KeyCode::Char('p') if app.focus != Focus::Courses && !app.is_on_virtual_global() => {
             app.paste_evaluation();
         }
 

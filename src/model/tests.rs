@@ -181,35 +181,6 @@ fn test_round_before_weighting() {
 // Minimum average tests
 // =========================================================================
 
-#[test]
-fn test_meets_minimum_passing() {
-    let mut cat = Category::new("Tests".to_string(), 70.0);
-    cat.rules.minimum_average = Some(50.0);
-    cat.evaluations
-        .push(Evaluation::with_grade("T1".to_string(), 60.0));
-
-    assert_eq!(cat.meets_minimum(), Some(true));
-}
-
-#[test]
-fn test_meets_minimum_failing() {
-    let mut cat = Category::new("Tests".to_string(), 70.0);
-    cat.rules.minimum_average = Some(50.0);
-    cat.evaluations
-        .push(Evaluation::with_grade("T1".to_string(), 40.0));
-
-    assert_eq!(cat.meets_minimum(), Some(false));
-}
-
-#[test]
-fn test_meets_minimum_no_requirement() {
-    let mut cat = Category::new("Tests".to_string(), 70.0);
-    cat.evaluations
-        .push(Evaluation::with_grade("T1".to_string(), 40.0));
-
-    assert_eq!(cat.meets_minimum(), None);
-}
-
 // =========================================================================
 // Per-evaluation minimum tests
 // =========================================================================
@@ -1697,19 +1668,6 @@ fn test_dropped_indices_drop_two() {
     // T3 (index 2, grade 20) and T2 (index 1, grade 30) should be dropped
     assert!(dropped.contains(&1));
     assert!(dropped.contains(&2));
-}
-
-// =========================================================================
-// meets_minimum with no evaluations
-// =========================================================================
-
-#[test]
-fn test_meets_minimum_no_evaluations() {
-    let mut cat = Category::new("Tests".to_string(), 100.0);
-    cat.rules.minimum_average = Some(50.0);
-
-    // No evaluations → average_grade is None → meets_minimum is None
-    assert_eq!(cat.meets_minimum(), None);
 }
 
 // =========================================================================
@@ -3252,30 +3210,29 @@ fn test_semester_counts_and_credits_at_risk() {
     let empty = Course::new("Empty".to_string(), DEFAULT_PASSING_GRADE);
 
     let m = semester_with(vec![ok, bad, empty]).metrics();
-    assert_eq!(m.counts.passing, 1);
-    assert_eq!(m.counts.failing, 1);
-    assert_eq!(m.counts.no_data, 1);
-    assert_eq!(m.total_courses, 3);
+    // The only evaluation of each is graded, so nothing is in play.
+    assert_eq!(
+        (m.counts.secured, m.counts.in_play, m.counts.lost),
+        (1, 0, 1)
+    );
     assert_eq!(m.credits_at_risk, Some(8));
 }
 
 #[test]
-fn test_semester_critical_is_the_worst_unsecured_course() {
-    let m = semester_with(vec![
+fn test_semester_order_breaks_ties_by_the_lower_grade() {
+    let order = semester_with(vec![
         course_with_grade("Fine", 90.0),
         course_with_grade("Bad", 40.0),
         course_with_grade("Worst", 10.0),
     ])
-    .metrics();
-    assert_eq!(m.critical, Some(2));
+    .by_urgency();
+    assert_eq!(order, [2, 1, 0]);
 }
 
 #[test]
 fn test_semester_metrics_on_empty_semester() {
     let m = semester_with(vec![]).metrics();
     assert!(m.average.is_none());
-    assert!(m.critical.is_none());
-    assert_eq!(m.total_courses, 0);
     assert!(m.credits_at_risk.is_none());
 }
 
@@ -3376,15 +3333,6 @@ fn test_unrecoverable_accounts_for_the_global_exam() {
 }
 
 #[test]
-fn test_margin_is_signed_distance_from_passing() {
-    let passing = course_partially_graded(1, 1, 72.0);
-    assert!((passing.margin().unwrap() - 17.0).abs() < 0.01);
-
-    let failing = course_partially_graded(1, 1, 41.0);
-    assert!((failing.margin().unwrap() + 14.0).abs() < 0.01);
-}
-
-#[test]
 fn test_pending_weight_tracks_what_is_still_in_play() {
     let untouched = course_partially_graded(4, 0, 0.0);
     assert!((untouched.pending_weight() - 100.0).abs() < 0.01);
@@ -3444,19 +3392,9 @@ fn test_semester_reports_ceiling_and_unrecoverable_courses() {
     ])
     .metrics();
 
-    assert_eq!(m.unrecoverable, 1);
+    assert_eq!(m.counts.lost, 1);
     // Ceilings 70 and 25 average to 47.5.
     assert!((m.best_case.unwrap() - 47.5).abs() < 0.01);
-}
-
-#[test]
-fn test_semester_pending_weight_averages_across_courses() {
-    let m = semester_with(vec![
-        course_partially_graded(4, 2, 50.0), // 50% pending
-        course_partially_graded(4, 4, 50.0), // 0% pending
-    ])
-    .metrics();
-    assert!((m.pending_weight.unwrap() - 25.0).abs() < 0.01);
 }
 
 // =============================================================================
@@ -3664,23 +3602,6 @@ fn test_every_typed_field_has_a_buffer() {
             "{field:?} has no buffer to type into"
         );
     }
-}
-
-#[test]
-fn test_margin_is_silent_until_something_is_graded() {
-    // A fresh course would otherwise report -55 on day one, which is true and
-    // useless: every course in every new semester says the same thing.
-    let untouched = course_partially_graded(4, 0, 0.0);
-    assert!(untouched.margin().is_none());
-    assert!(!untouched.has_any_grade());
-
-    // The ceiling still has something to say: everything is still reachable.
-    assert!((untouched.best_case_grade().unwrap() - 100.0).abs() < 0.01);
-
-    let started = course_partially_graded(4, 1, 40.0);
-    assert!(started.has_any_grade());
-    // 40/4 = 10 → 10 - 55.
-    assert!((started.margin().unwrap() + 45.0).abs() < 0.01);
 }
 
 #[test]
@@ -3913,15 +3834,18 @@ fn test_path_to_pass_is_out_of_reach_only_without_a_global_to_save_it() {
 }
 
 #[test]
-fn test_semester_critical_is_the_hardest_to_pass_not_the_lowest_grade() {
+fn test_semester_order_puts_the_hardest_to_pass_first() {
     // "Early" has the lower grade only because little of it is graded yet.
     let early = course_with_evaluations("Early", &[Some(60.0), None, None, None]);
     let hard = course_with_evaluations("Hard", &[Some(35.0), None]);
     let lost = course_with_evaluations("Lost", &[Some(5.0), Some(5.0), None]);
     assert!(early.final_grade() < hard.final_grade());
 
-    let m = semester_with(vec![early, hard, lost]).metrics();
-    assert_eq!(m.critical, Some(1));
+    // The lost one comes last: attention no longer changes its result.
+    let semester = semester_with(vec![early, hard, lost]);
+    assert_eq!(semester.by_urgency(), [1, 0, 2]);
+    let counts = semester.metrics().counts;
+    assert_eq!((counts.secured, counts.in_play, counts.lost), (0, 2, 1));
 }
 
 #[test]

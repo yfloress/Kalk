@@ -351,3 +351,51 @@ fn a_simulation_remembers_the_real_course() {
     app.toggle_simulation();
     assert!(app.course_before_simulation().is_none());
 }
+
+#[test]
+fn one_list_walks_from_the_category_into_its_evaluations() {
+    let mut app = grading();
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.focus, Focus::Evaluations);
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.focus, Focus::Categories);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.selected_evaluation, Some(0));
+    press(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.focus, Focus::Courses);
+    press(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.screen, Screen::Home);
+}
+
+#[test]
+fn n_adds_an_evaluation_and_c_a_category_from_any_row() {
+    let mut app = grading();
+    press(&mut app, KeyCode::Char('l'));
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.screen, Screen::EditingEvaluation { is_new: true });
+    app.edit_name = "New one".into();
+    press(&mut app, KeyCode::Enter);
+    // The cursor lands on what was just created.
+    assert_eq!(app.focus, Focus::Evaluations);
+    assert_eq!(app.current_evaluation().unwrap().name, "New one");
+
+    press(&mut app, KeyCode::Char('c'));
+    assert_eq!(app.screen, Screen::EditingCategory { is_new: true });
+    app.edit_name = "Labs".into();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.focus, Focus::Categories);
+    assert_eq!(app.current_category().unwrap().name, "Labs");
+}
+
+#[test]
+fn deleting_the_last_evaluation_leaves_the_cursor_on_its_category() {
+    let mut app = grading();
+    press(&mut app, KeyCode::Char('l'));
+    press(&mut app, KeyCode::Char('d'));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.focus, Focus::Categories);
+    assert_eq!(app.selected_category, Some(0));
+    ctrl(&mut app, 'z');
+    assert_eq!(app.current_evaluation().unwrap().name, "Integral final");
+}

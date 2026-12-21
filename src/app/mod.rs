@@ -26,6 +26,7 @@
 mod actions;
 mod attendance;
 mod backup;
+mod cursor;
 mod forms;
 mod history;
 pub mod import;
@@ -40,6 +41,7 @@ mod status;
 mod text_edit;
 mod welcome;
 
+pub use cursor::DetailRow;
 pub use input::InputField;
 pub use status::StatusSeverity;
 
@@ -684,61 +686,6 @@ impl App {
         self.reset_category_selection();
     }
 
-    pub fn next_category(&mut self) {
-        let count = self.visible_category_count();
-        if count == 0 {
-            self.selected_category = None;
-            return;
-        }
-        self.selected_category = Some(match self.selected_category {
-            Some(i) => (i + 1).min(count - 1),
-            None => 0,
-        });
-        self.reset_evaluation_selection();
-    }
-
-    pub fn previous_category(&mut self) {
-        let count = self.visible_category_count();
-        if count == 0 {
-            self.selected_category = None;
-            return;
-        }
-        self.selected_category = Some(match self.selected_category {
-            Some(i) => i.saturating_sub(1),
-            None => 0,
-        });
-        self.reset_evaluation_selection();
-    }
-
-    pub fn next_evaluation(&mut self) {
-        let Some(category) = self.current_category() else {
-            return;
-        };
-        if category.evaluations.is_empty() {
-            self.selected_evaluation = None;
-            return;
-        }
-        let len = category.evaluations.len();
-        self.selected_evaluation = Some(match self.selected_evaluation {
-            Some(i) => (i + 1).min(len - 1),
-            None => 0,
-        });
-    }
-
-    pub fn previous_evaluation(&mut self) {
-        let Some(category) = self.current_category() else {
-            return;
-        };
-        if category.evaluations.is_empty() {
-            self.selected_evaluation = None;
-            return;
-        }
-        self.selected_evaluation = Some(match self.selected_evaluation {
-            Some(i) => i.saturating_sub(1),
-            None => 0,
-        });
-    }
-
     /// Move to the next template in the list.  Clamped like the side panels:
     /// at the end of the list the cursor stays put instead of wrapping.
     pub fn next_template(&mut self) {
@@ -753,38 +700,6 @@ impl App {
         let count = self.selectable_templates_count();
         if count > 0 {
             self.selected_template = self.selected_template.saturating_sub(1);
-        }
-    }
-
-    pub fn cycle_focus(&mut self) {
-        self.focus = match self.focus {
-            Focus::Courses => Focus::Categories,
-            Focus::Categories => Focus::Evaluations,
-            Focus::Evaluations => Focus::Courses,
-        };
-        self.ensure_evaluation_selected();
-    }
-
-    pub fn focus_left(&mut self) {
-        self.focus = match self.focus {
-            Focus::Courses | Focus::Categories => Focus::Courses,
-            Focus::Evaluations => Focus::Categories,
-        };
-    }
-
-    pub fn focus_right(&mut self) {
-        self.focus = match self.focus {
-            Focus::Courses => Focus::Categories,
-            Focus::Categories | Focus::Evaluations => Focus::Evaluations,
-        };
-        self.ensure_evaluation_selected();
-    }
-
-    /// Entering the evaluations panel with nothing selected would leave every
-    /// key that acts on "the selected evaluation" dead.
-    fn ensure_evaluation_selected(&mut self) {
-        if self.focus == Focus::Evaluations && self.selected_evaluation.is_none() {
-            self.reset_evaluation_selection();
         }
     }
 

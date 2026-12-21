@@ -247,7 +247,6 @@ pub struct FailedMinimum {
 #[derive(Debug, Clone)]
 pub struct EvalViolation {
     pub category_idx: usize,
-    pub category_name: String,
     pub failing_indices: Vec<usize>,
     pub required: f64,
 }
@@ -438,7 +437,6 @@ impl Course {
             {
                 eval_violations.push(EvalViolation {
                     category_idx: idx,
-                    category_name: cat.name.clone(),
                     failing_indices: failing.clone(),
                     required: cat.rules.minimum_per_evaluation.unwrap_or(0.0),
                 });

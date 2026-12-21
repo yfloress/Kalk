@@ -22,7 +22,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Course, CourseOutcome};
+use super::{Course, CourseOutcome, PathToPass};
 
 /// A group of courses taken in the same period.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,110 +57,81 @@ impl Semester {
 
     /// Compute the aggregate metrics shown on the dashboard.
     pub fn metrics(&self) -> SemesterMetrics {
-        let mut counts = OutcomeCounts::default();
+        let mut counts = PathCounts::default();
         let mut credits_at_risk: u32 = 0;
-        let mut any_credits = false;
-        let mut unrecoverable = 0usize;
-        let mut failed_minimums = 0usize;
-        let mut best_cases: Vec<(&Course, f64)> = Vec::new();
-        let mut pending_weights: Vec<f64> = Vec::new();
-
-        // Courses that carry a grade — the basis for averages.
-        let mut graded: Vec<(&Course, f64)> = Vec::new();
-
         for course in &self.courses {
-            let outcome = course.outcome();
-            match outcome {
-                CourseOutcome::NoData => counts.no_data += 1,
-                CourseOutcome::Passing => counts.passing += 1,
-                CourseOutcome::Failing => counts.failing += 1,
-                CourseOutcome::PendingGlobal => counts.pending_global += 1,
+            match course.path_to_pass() {
+                PathToPass::NoEvaluations => {}
+                PathToPass::Secured => counts.secured += 1,
+                PathToPass::Reachable { .. } | PathToPass::GlobalExam { .. } => {
+                    counts.in_play += 1;
+                }
+                PathToPass::OutOfReach => counts.lost += 1,
             }
-
-            if course.credits.is_some() {
-                any_credits = true;
-            }
-
             if matches!(
-                outcome,
+                course.outcome(),
                 CourseOutcome::Failing | CourseOutcome::PendingGlobal
             ) {
                 credits_at_risk += course.credits.unwrap_or(0);
             }
-
-            if let Some(grade) = course.final_grade() {
-                graded.push((course, grade));
-            }
-            if let Some(best) = course.best_case_grade() {
-                best_cases.push((course, best));
-            }
-            if course.is_unrecoverable() {
-                unrecoverable += 1;
-            }
-            failed_minimums += course.compute_grade().failed_minimums.len();
-            if !course.categories.is_empty() {
-                pending_weights.push(course.pending_weight());
-            }
         }
 
+        // Courses that carry a grade are the basis for averages.
+        let with = |value: fn(&Course) -> Option<f64>| -> Vec<(&Course, f64)> {
+            self.courses
+                .iter()
+                .filter_map(|c| value(c).map(|v| (c, v)))
+                .collect()
+        };
+        let graded = with(Course::final_grade);
         // A partial set of credits would silently distort the average, so
         // weight only when every graded course declares them.
         let weighted = !graded.is_empty() && graded.iter().all(|(c, _)| c.credits.is_some());
 
-        let average = mean(&graded, weighted);
+        let categories = || self.courses.iter().flat_map(|c| &c.categories);
+        let total_credits = self.total_credits();
+        SemesterMetrics {
+            average: mean(&graded, weighted),
+            best_case: mean(&with(Course::best_case_grade), weighted),
+            weighted,
+            counts,
+            graded_evaluations: categories().map(|c| c.graded_count()).sum(),
+            total_evaluations: categories().map(|c| c.evaluations.len()).sum(),
+            total_credits,
+            credits_at_risk: total_credits.map(|_| credits_at_risk),
+        }
+    }
 
-        // The hardest course to pass, not the lowest grade: early on a low
-        // grade may only mean that little has been graded.
-        let critical = self
+    /// Indices of the courses, the hardest to pass first and the ones with
+    /// nothing at stake last.
+    ///
+    /// Not the lowest grade first: early on a low grade may only mean that
+    /// little has been graded. It only breaks ties.
+    pub fn by_urgency(&self) -> Vec<usize> {
+        let mut order: Vec<(usize, f64, f64)> = self
             .courses
             .iter()
             .enumerate()
-            .filter_map(|(i, c)| Some((i, c.urgency()?, c.final_grade()?)))
-            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.2.total_cmp(&a.2)))
-            .map(|(i, ..)| i);
-
-        let graded_evaluations: usize = self
-            .courses
-            .iter()
-            .flat_map(|c| &c.categories)
-            .map(|cat| cat.graded_count())
-            .sum();
-        let total_evaluations: usize = self
-            .courses
-            .iter()
-            .flat_map(|c| &c.categories)
-            .map(|cat| cat.evaluations.len())
-            .sum();
-
-        SemesterMetrics {
-            average,
-            best_case: mean(&best_cases, weighted),
-            weighted,
-            counts,
-            unrecoverable,
-            failed_minimums,
-            pending_weight: if pending_weights.is_empty() {
-                None
-            } else {
-                Some(pending_weights.iter().sum::<f64>() / pending_weights.len() as f64)
-            },
-            graded_evaluations,
-            total_evaluations,
-            total_courses: self.courses.len(),
-            total_credits: self.total_credits(),
-            credits_at_risk: any_credits.then_some(credits_at_risk),
-            critical,
-        }
+            .map(|(i, course)| {
+                (
+                    i,
+                    course.urgency().unwrap_or(-1.0),
+                    course.final_grade().unwrap_or(f64::MAX),
+                )
+            })
+            .collect();
+        order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.2.total_cmp(&b.2)));
+        order.into_iter().map(|(i, ..)| i).collect()
     }
 }
 
-/// How many courses fall into each [`CourseOutcome`].
+/// How many courses are in each situation. Those without evaluations are in
+/// none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct OutcomeCounts {
-    pub passing: usize,
-    pub failing: usize,
-    pub pending_global: usize,
-    pub no_data: usize,
+pub struct PathCounts {
+    pub secured: usize,
+    pub in_play: usize,
+    pub lost: usize,
 }
 
 /// Aggregate view of one semester, for the dashboard.
@@ -173,24 +144,13 @@ pub struct SemesterMetrics {
     pub best_case: Option<f64>,
     /// True when `average` is credit-weighted rather than a plain mean.
     pub weighted: bool,
-    pub counts: OutcomeCounts,
-    /// Courses that can no longer reach their passing grade.
-    pub unrecoverable: usize,
-    /// Categories sitting below a minimum they are required to meet.
-    pub failed_minimums: usize,
-    /// Mean share of each course's final grade that no evaluation has settled.
-    /// Distinct from the evaluation count: a course can be most of the way
-    /// through its evaluations while the heavy ones are still ahead.
-    pub pending_weight: Option<f64>,
+    pub counts: PathCounts,
     /// Evaluations already graded, across every course.
     pub graded_evaluations: usize,
     pub total_evaluations: usize,
-    pub total_courses: usize,
     pub total_credits: Option<u32>,
     /// Credits tied up in courses that are failing or pending a global.
     pub credits_at_risk: Option<u32>,
-    /// Index into `Semester::courses` of the course in most trouble.
-    pub critical: Option<usize>,
 }
 
 /// Cumulative average across semesters, weighted the same way one semester is.
