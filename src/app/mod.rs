@@ -31,6 +31,7 @@ mod history;
 pub mod import;
 mod import_wizard;
 mod input;
+mod numbers;
 mod search;
 mod semesters;
 mod share;
@@ -156,6 +157,8 @@ pub struct App {
     /// Screen to return to when a full-screen overlay (help, language) closes.
     pub return_screen: Screen,
     pub should_quit: bool,
+    /// First visible row of the `?` overlay, which outgrows short terminals.
+    pub help_scroll: u16,
     pub search: Option<search::SearchState>,
 
     /// Clipboard for yanked evaluation (name, grade, weight).
@@ -303,6 +306,7 @@ impl Default for App {
             screen: Screen::Main,
             return_screen: Screen::Main,
             should_quit: false,
+            help_scroll: 0,
             search: None,
             clipboard_evaluation: None,
             status_message: None,
@@ -758,6 +762,7 @@ impl App {
             Focus::Categories => Focus::Evaluations,
             Focus::Evaluations => Focus::Courses,
         };
+        self.ensure_evaluation_selected();
     }
 
     pub fn focus_left(&mut self) {
@@ -772,6 +777,15 @@ impl App {
             Focus::Courses => Focus::Categories,
             Focus::Categories | Focus::Evaluations => Focus::Evaluations,
         };
+        self.ensure_evaluation_selected();
+    }
+
+    /// Entering the evaluations panel with nothing selected would leave every
+    /// key that acts on "the selected evaluation" dead.
+    fn ensure_evaluation_selected(&mut self) {
+        if self.focus == Focus::Evaluations && self.selected_evaluation.is_none() {
+            self.reset_evaluation_selection();
+        }
     }
 
     // =========================================================================

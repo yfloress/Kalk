@@ -55,6 +55,7 @@ Run `kalk` and press `?` for every shortcut. The few worth knowing first:
 | Key | Does |
 |-----|------|
 | `n` / `Enter` / `d` | New, edit, delete |
+| `0`-`9` on an evaluation | Type its grade right away |
 | `s` | Simulate grades; `s` again puts everything back |
 | `h` | Semesters and dashboard |
 | `e` / `i` on Home | Export / import everything |
@@ -62,7 +63,7 @@ Run `kalk` and press `?` for every shortcut. The few worth knowing first:
 | `Tab` / `Shift+Tab` in forms | Next / previous field |
 | `←` / `→`, `Home` / `End` in text fields | Move the editing cursor |
 
-Long forms scroll to keep the active field visible. AI import includes an editable JSON buffer: `F2` previews it and `F3` returns to the prompt. Brief popup transitions can be disabled in Settings (`S`).
+Long forms scroll to keep the active field visible. AI import includes an editable JSON buffer: `F2` previews it and `F3` returns to the prompt. Animations can be disabled in Settings (`S`).
 
 ## Contributing
 

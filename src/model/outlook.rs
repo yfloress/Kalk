@@ -21,7 +21,42 @@
 //! zero — so these answer the other half: the best case, and what is still in
 //! play to get there.
 
-use super::{Course, GlobalExamPolicy, MAX_GRADE, MIN_GRADE, NeededGrade};
+use super::needed::without_noise;
+use super::{
+    Course, CourseOutcome, GlobalExamPolicy, MAX_GRADE, MIN_GRADE, NeededGrade, NeededGradeStatus,
+};
+
+/// How much the grade still needed asks for, next to what passing takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effort {
+    /// Keeping up passing grades is enough.
+    OnTrack,
+    /// Above the passing grade, in the lower half of what is left above it.
+    Demanding,
+    /// Closer to full marks than to a bare pass.
+    Steep,
+}
+
+/// What stands between a course and passing it. [`Course::outcome`] judges
+/// the grade as it is today; this says what it takes from here on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PathToPass {
+    /// Nothing to judge yet.
+    NoEvaluations,
+    /// Passes even if everything still open scores zero.
+    Secured,
+    /// Passes if each of the `open` evaluations reaches `grade`.
+    Reachable {
+        grade: f64,
+        open: usize,
+        effort: Effort,
+    },
+    /// Only the global exam can save it. The grade it asks for is known once
+    /// no other evaluation is open to change it.
+    GlobalExam { grade: Option<f64> },
+    /// Not even full marks on everything left would do.
+    OutOfReach,
+}
 
 impl Course {
     /// The highest final grade still reachable: full marks on everything
@@ -117,6 +152,53 @@ impl Course {
             .sum()
     }
 
+    /// What it takes to pass from where the course stands.
+    pub fn path_to_pass(&self) -> PathToPass {
+        let outcome = self.outcome();
+        match outcome {
+            CourseOutcome::NoData => return PathToPass::NoEvaluations,
+            CourseOutcome::Passing => return PathToPass::Secured,
+            CourseOutcome::Failing | CourseOutcome::PendingGlobal => {}
+        }
+
+        let needed = self.needed_across_open(None);
+        match (needed.status, needed.value) {
+            (NeededGradeStatus::Warning, Some(grade)) => PathToPass::Reachable {
+                grade,
+                open: needed.spread_over,
+                effort: self.effort_for(grade),
+            },
+            (NeededGradeStatus::GlobalOnly, _) => PathToPass::GlobalExam { grade: None },
+            _ if outcome == CourseOutcome::PendingGlobal => PathToPass::GlobalExam {
+                grade: self.needed_global_grade().value,
+            },
+            _ => PathToPass::OutOfReach,
+        }
+    }
+
+    fn effort_for(&self, grade: f64) -> Effort {
+        if grade <= self.passing_grade {
+            Effort::OnTrack
+        } else if grade <= (self.passing_grade + MAX_GRADE) / 2.0 {
+            Effort::Demanding
+        } else {
+            Effort::Steep
+        }
+    }
+
+    /// How urgently a course needs attention, higher first; `None` when
+    /// nothing is at stake. One that depends on its global outranks any that
+    /// can still pass without it, and a lost one comes last: attention no
+    /// longer changes its result.
+    pub(super) fn urgency(&self) -> Option<f64> {
+        match self.path_to_pass() {
+            PathToPass::NoEvaluations | PathToPass::Secured => None,
+            PathToPass::Reachable { grade, .. } => Some(grade),
+            PathToPass::GlobalExam { grade } => Some(MAX_GRADE + grade.unwrap_or(MIN_GRADE)),
+            PathToPass::OutOfReach => Some(MIN_GRADE),
+        }
+    }
+
     /// First evaluation still without a grade, as `(category, evaluation)`.
     /// This is the one a "what do I need" hint should talk about.
     pub fn next_ungraded(&self) -> Option<(usize, usize)> {
@@ -193,7 +275,11 @@ impl Course {
                 low = mid;
             }
         }
-        NeededGrade::warning(high).spread_over(open.len())
+        // Bisection stops a hair above the boundary; left there, a needed 69
+        // would be shown as 70.
+        let exact = without_noise(high);
+        let needed = if passes_at(exact) { exact } else { high };
+        NeededGrade::warning(needed).spread_over(open.len())
     }
 
     /// Every ungraded evaluation as `(category, evaluation)`, plus `target`

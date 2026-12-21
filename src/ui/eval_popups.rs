@@ -18,7 +18,7 @@
 //! Popup dialogs for evaluation editing, global grade entry, and bulk-add.
 
 use super::helpers::{
-    centered_rect, format_course_status, format_needed_grade, render_input_field,
+    centered_rows, format_course_status, format_needed_grade, render_input_field,
 };
 use super::icons::icons;
 use super::keyhints::render_hint;
@@ -43,8 +43,10 @@ pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
     let m = app.messages();
     let t = theme();
     let has_weighted = app.category_has_weighted_evals();
-    let popup_height = if has_weighted { 60 } else { 50 };
-    let area = centered_rect(60, popup_height, frame.area());
+    // Three bordered rows of three, the weight and its total when used, the
+    // hint, and the popup's own border.
+    let rows = if has_weighted { 16 } else { 12 };
+    let area = centered_rows(60, rows, frame.area());
     frame.render_widget(Clear, area);
     let title = if is_new {
         format!(" {} ", m.new_evaluation)
@@ -52,13 +54,12 @@ pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
         format!(" {} ", m.edit_evaluation)
     };
     let block = popup_block(title);
+    let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let mut constraints = vec![
         Constraint::Length(3), // Grade field
-        Constraint::Length(1), // Spacing
         Constraint::Length(3), // Name field
-        Constraint::Length(1), // Spacing
     ];
     if has_weighted {
         constraints.push(Constraint::Length(3)); // Eval Weight field
@@ -66,12 +67,7 @@ pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
     }
     constraints.push(Constraint::Length(3)); // Required grade info
     constraints.push(Constraint::Length(1)); // Key hints
-
-    let inner = Layout::default()
-        .direction(Direction::Vertical)
-        .margin(2)
-        .constraints(constraints)
-        .split(area);
+    let inner = Layout::vertical(constraints).split(inner);
 
     let mut slot = 0;
 
@@ -85,7 +81,6 @@ pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
         inner[slot],
     );
     slot += 1;
-    slot += 1; // Spacing
 
     // Name field second
     render_input_field(
@@ -97,7 +92,6 @@ pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
         inner[slot],
     );
     slot += 1;
-    slot += 1; // Spacing
 
     // Eval Weight field (only for weighted-evaluations categories)
     if has_weighted {
@@ -169,7 +163,7 @@ pub fn draw_evaluation_popup(frame: &mut Frame, app: &App, is_new: bool) {
         render_hint(
             frame,
             &[
-                ("Tab", m.help_cycle_focus),
+                ("Tab", m.next_field),
                 ("Enter", m.confirm),
                 ("Esc", m.cancel),
             ],
@@ -186,7 +180,7 @@ pub fn draw_global_grade_popup(frame: &mut Frame, app: &App) {
     let m = app.messages();
     let t = theme();
     let ic = icons(app.use_nerd_fonts);
-    let area = centered_rect(50, 20, frame.area());
+    let area = centered_rows(50, 9, frame.area());
     frame.render_widget(Clear, area);
 
     let block = popup_block(format!(" {}{} ", ic.grade, m.global_exam));

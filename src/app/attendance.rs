@@ -46,21 +46,25 @@ impl App {
     }
 
     pub fn confirm_attendance(&mut self) {
+        let Ok(total) = self.read_count(InputField::ClassesTotal, &self.edit_classes_total.clone())
+        else {
+            return;
+        };
+        let Ok(missed) =
+            self.read_count(InputField::ClassesMissed, &self.edit_classes_missed.clone())
+        else {
+            return;
+        };
+        let Ok(required_percent) = self.read_percent(
+            InputField::AttendanceRequired,
+            &self.edit_attendance_required.clone(),
+        ) else {
+            return;
+        };
         let attendance = Attendance {
-            total_classes: self
-                .edit_classes_total
-                .trim()
-                .parse()
-                .ok()
-                .filter(|t| *t > 0),
-            missed: self.edit_classes_missed.trim().parse().unwrap_or(0),
-            required_percent: self
-                .edit_attendance_required
-                .trim()
-                .replace(',', ".")
-                .parse::<f64>()
-                .ok()
-                .map(|p| p.clamp(0.0, 100.0)),
+            total_classes: total.filter(|t| *t > 0),
+            missed: missed.unwrap_or(0),
+            required_percent,
             action: self.edit_attendance_action,
         };
 

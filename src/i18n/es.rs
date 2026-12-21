@@ -34,7 +34,6 @@ pub const ES: Messages = Messages {
     select_course_to_view: "Selecciona un ramo para ver categorías.",
     select_category_to_view: "Selecciona una categoría para ver evaluaciones.",
     select_course_first: "Selecciona un ramo primero.",
-    course_average: "Promedio del Ramo",
     no_grades_yet: "Sin notas aún",
     passed: "APROBADO",
     failed: "REPROBADO",
@@ -45,7 +44,6 @@ pub const ES: Messages = Messages {
 
     // Weight validation
     weights_ok: "OK",
-    header_passes_with: "Aprueba con",
     header_weights: "Pesos",
     weights_warning: "Solo",
     weights_error: "Err:",
@@ -85,7 +83,7 @@ pub const ES: Messages = Messages {
     delete_evaluation_question: "¿Eliminar esta evaluación?",
     delete_course_warning: "Se perderán todas las categorías y evaluaciones.",
     delete_category_warning: "Se perderán todas las evaluaciones de esta categoría.",
-    delete_evaluation_warning: "Esta acción no se puede deshacer.",
+    delete_evaluation_warning: "Puedes deshacerlo después.",
     save_as_template_title: "Guardar como Plantilla",
     delete_template: "Eliminar Plantilla",
     delete_template_question: "¿Eliminar",
@@ -154,7 +152,7 @@ pub const ES: Messages = Messages {
     need_grade_impossible: "imposible, máximo es 100",
     need_grade_any: "ya aprobando con cualquier nota",
     need_grade_in_eval: "en esta eval para aprobar",
-    need_grade_in_each_open: "en cada evaluación pendiente para aprobar",
+    need_grade_in_each_open: "en cada pendiente",
     need_grade_global_only: "Sólo el global puede salvar el ramo",
 
     // Category rules labels
@@ -200,7 +198,6 @@ pub const ES: Messages = Messages {
     // Status indicators for rules
     rules_active: "Reglas",
     minimum_not_met: "bajo mínimo",
-    needs_global: "NECESITA GLOBAL",
     grade_capped_by: "limitado por",
     dropped: "eliminada",
     eval_below_min: "Bajo min",
@@ -229,8 +226,8 @@ pub const ES: Messages = Messages {
     settings_nerd_fonts_desc: "Usar glifos Nerd Font (requiere fuente parcheada)",
     settings_language: "Idioma",
     settings_language_desc: "Elige el idioma de toda la interfaz de Kalk.",
-    settings_animations: "Transiciones",
-    settings_animations_desc: "Transiciones breves al abrir ventanas.",
+    settings_animations: "Animaciones",
+    settings_animations_desc: "Anima los cambios de nota, los diálogos y las pantallas.",
     settings_mouse_scroll: "Rueda del Mouse",
     settings_mouse_scroll_desc: "Desplaza las listas con la rueda del mouse; la captura bloquea la selección de texto de la terminal.",
     enabled: "Activado",
@@ -271,6 +268,7 @@ pub const ES: Messages = Messages {
     help_close_popup: "Cerrar popup / cancelar",
     help_new_generic: "Nuevo (ramo / categoría / evaluación)",
     help_edit_selected: "Editar selección",
+    help_quick_grade: "Escribir una nota directamente",
     help_delete_selected: "Eliminar selección",
 
     // AI import wizard
@@ -444,6 +442,8 @@ una acción que lo nombre:
     semester_name_prefix: "Semestre",
     unsupported_scale: "Kalk sólo admite la escala 0-100 por ahora. Convierte tus notas (1-7: (n-1)/6*100).",
     name_required: "El nombre no puede quedar vacío.",
+    percent_invalid: "Escribe un número de 0 a 100.",
+    count_invalid: "Escribe un número entero.",
     bulk_count_invalid: "Ingresa una cantidad de 1 o más.",
     import_requires_first: "Requiere otras categorías antes",
     attendance_title: "Asistencia",
@@ -458,7 +458,11 @@ una acción que lo nombre:
     attendance_open: "Asistencia",
     action_cap_final_grade: "Topa la nota final",
     metric_ceiling: "Techo",
-    metric_margin: "Margen",
+    metric_goal: "Meta",
+    path_secured: "Apruebas incluso con ceros",
+    effort_on_track: "En camino",
+    effort_demanding: "Exigente, pero posible",
+    effort_steep: "Muy difícil, aún posible",
     welcome_language_title: "Elige tu idioma",
     welcome_fonts_title: "Iconos Nerd Font",
     welcome_fonts_question: "¿Se ven bien estos iconos?",

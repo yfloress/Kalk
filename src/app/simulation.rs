@@ -22,7 +22,7 @@
 //! while a simulation is running, and leaving it restores the snapshot taken
 //! on the way in.
 
-use crate::model::Semester;
+use crate::model::{Course, Semester};
 
 use super::App;
 use super::history::Snapshot;
@@ -71,6 +71,19 @@ impl App {
         self.set_status(msg);
     }
 
+    /// The selected course as it was before the simulation, to compare with.
+    /// `None` outside of one, or for a course added during it.
+    pub fn course_before_simulation(&self) -> Option<&Course> {
+        let id = self.current_course()?.id;
+        self.simulation
+            .as_ref()?
+            .saved
+            .semesters
+            .iter()
+            .flat_map(|semester| &semester.courses)
+            .find(|course| course.id == id)
+    }
+
     /// The semesters as saved on disk: during a simulation, the ones put aside
     /// on the way in, so an export never carries made-up grades.
     pub fn real_semesters(&self) -> &[Semester] {
@@ -94,7 +107,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Course;
 
     #[test]
     fn leaving_a_simulation_puts_everything_back() {

@@ -26,40 +26,31 @@ use crossterm::event::{
 };
 use std::time::Duration;
 
-/// Poll for events and handle them.
-/// Returns true if the application should quit.
-pub fn handle_events(app: &mut App, timeout: Duration) -> color_eyre::Result<bool> {
-    if !event::poll(timeout)? {
-        return Ok(app.should_quit);
+/// Wait for the next event and handle it, for `timeout` at most when there is
+/// one. Returns whether an event arrived.
+pub fn handle_events(app: &mut App, timeout: Option<Duration>) -> color_eyre::Result<bool> {
+    if let Some(timeout) = timeout
+        && !event::poll(timeout)?
+    {
+        return Ok(false);
     }
 
     match event::read()? {
-        Event::Paste(s) => {
-            // The import screens consume whole paste events (they parse
-            // multi-line JSON).  Everywhere else the first line goes into the
-            // focused form field, as if typed.
-            if app.screen == Screen::Searching {
-                app.search_paste(&s);
-            } else if app.screen == Screen::ImportPaste {
-                app.import_handle_paste(s);
-            } else if app.screen == Screen::ImportBackup {
-                app.import_backup_paste(s);
-            } else {
-                app.paste_into_focused_field(&s);
-            }
-            Ok(app.should_quit)
-        }
-        Event::Key(key) => {
-            // Only handle key press events, not release
-            if key.kind != KeyEventKind::Press {
-                return Ok(false);
-            }
-
-            handle_key_event(app, key)
-        }
-        Event::Mouse(mouse) => handle_mouse_event(app, &mouse),
-        _ => Ok(app.should_quit),
+        // The import screens consume whole paste events (they parse
+        // multi-line JSON).  Everywhere else the first line goes into the
+        // focused form field, as if typed.
+        Event::Paste(s) => match app.screen {
+            Screen::Searching => app.search_paste(&s),
+            Screen::ImportPaste => app.import_handle_paste(s),
+            Screen::ImportBackup => app.import_backup_paste(s),
+            _ => app.paste_into_focused_field(&s),
+        },
+        // Only handle key press events, not release
+        Event::Key(key) if key.kind == KeyEventKind::Press => handle_key_event(app, key)?,
+        Event::Mouse(mouse) => handle_mouse_event(app, &mouse)?,
+        _ => {}
     }
+    Ok(true)
 }
 
 /// Handle a mouse event.
@@ -69,21 +60,21 @@ pub fn handle_events(app: &mut App, timeout: Duration) -> color_eyre::Result<boo
 /// is opt-in. The wheel maps to Up/Down key events fed through the regular
 /// dispatch, so every screen navigates exactly as it does with the keyboard
 /// — there is no per-screen mouse code to keep in sync.
-fn handle_mouse_event(app: &mut App, mouse: &MouseEvent) -> color_eyre::Result<bool> {
+fn handle_mouse_event(app: &mut App, mouse: &MouseEvent) -> color_eyre::Result<()> {
     if !app.mouse_scroll {
-        return Ok(app.should_quit);
+        return Ok(());
     }
     let code = match mouse.kind {
         MouseEventKind::ScrollUp => KeyCode::Up,
         MouseEventKind::ScrollDown => KeyCode::Down,
-        _ => return Ok(app.should_quit),
+        _ => return Ok(()),
     };
     handle_key_event(app, KeyEvent::new(code, KeyModifiers::NONE))
 }
 
 /// Dispatch a key-press event to the correct handler based on the current
-/// screen.  Returns `Ok(true)` when the application should quit.
-fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyre::Result<bool> {
+/// screen.
+fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyre::Result<()> {
     {
         if key.code == KeyCode::Char('/')
             && !key
@@ -95,7 +86,7 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             )
         {
             app.start_search();
-            return Ok(app.should_quit);
+            return Ok(());
         }
         // Global: Ctrl+Z / Ctrl+Y for undo / redo (Main screen only — popups
         // and forms have their own Esc-based cancel semantics).
@@ -103,11 +94,11 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             match key.code {
                 KeyCode::Char('z') => {
                     app.undo();
-                    return Ok(app.should_quit);
+                    return Ok(());
                 }
                 KeyCode::Char('y') => {
                     app.redo();
-                    return Ok(app.should_quit);
+                    return Ok(());
                 }
                 _ => {}
             }
@@ -119,7 +110,7 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             && matches!(app.screen, Screen::Main | Screen::Home)
         {
             app.show_language_popup();
-            return Ok(app.should_quit);
+            return Ok(());
         }
 
         // Global: Shift+S for settings (works from main screen and Home)
@@ -128,7 +119,7 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             && matches!(app.screen, Screen::Main | Screen::Home)
         {
             app.show_settings();
-            return Ok(app.should_quit);
+            return Ok(());
         }
 
         // Ctrl+R toggles advanced rules in category edit popup
@@ -137,7 +128,7 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             && matches!(app.screen, Screen::EditingCategory { .. })
         {
             app.toggle_advanced_rules();
-            return Ok(app.should_quit);
+            return Ok(());
         }
 
         if key
@@ -146,7 +137,7 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             && app.is_text_entry()
         {
             app.edit_focused_text(key);
-            return Ok(app.should_quit);
+            return Ok(());
         }
 
         // ? toggles field help panel in category/course edit popup
@@ -157,7 +148,7 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             )
         {
             app.toggle_field_help();
-            return Ok(app.should_quit);
+            return Ok(());
         }
 
         // ? from the main screen opens the global help overlay; pressing it
@@ -165,10 +156,10 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
         if key.code == KeyCode::Char('?') {
             if matches!(app.screen, Screen::Main | Screen::Home) {
                 app.show_help();
-                return Ok(app.should_quit);
+                return Ok(());
             } else if app.screen == Screen::Help {
                 app.close_help();
-                return Ok(app.should_quit);
+                return Ok(());
             }
         }
 
@@ -191,7 +182,7 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             Screen::Settings => handle_settings_keys(app, key.code),
             Screen::BulkAddEvaluations => handle_bulk_add_keys(app, key.code),
             Screen::EnteringGlobalGrade => handle_global_grade_keys(app, key.code),
-            Screen::Help => handle_help_keys(app, key.code),
+            Screen::Help => handle_help_keys(app, key.code)?,
             Screen::ImportPrompt => handle_import_prompt_keys(app, key.code),
             Screen::ImportPaste => handle_import_paste_keys(app, key),
             Screen::ImportPreview => handle_import_preview_keys(app, key.code)?,
@@ -199,7 +190,7 @@ fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> color_eyr
             Screen::Searching => handle_search_keys(app, key),
         }
     }
-    Ok(app.should_quit)
+    Ok(())
 }
 
 fn handle_search_keys(app: &mut App, key: KeyEvent) {
@@ -333,6 +324,11 @@ fn handle_main_keys(app: &mut App, key: KeyCode, modifiers: KeyModifiers) {
                 }
             }
         },
+
+        // Typing a grade over an evaluation starts entering it
+        KeyCode::Char(digit) if digit.is_ascii_digit() && app.focus == Focus::Evaluations => {
+            app.start_quick_grade(digit);
+        }
 
         // Delete selected item (no-op on virtual global category)
         KeyCode::Char('d') if !app.is_on_virtual_global() => {
@@ -478,11 +474,23 @@ fn handle_bulk_add_keys(app: &mut App, key: KeyCode) {
 /// Handle keys in the global help overlay.
 /// Any of Esc / q / Enter closes the overlay — pressing `?` again is handled
 /// by the global toggle above.
-fn handle_help_keys(app: &mut App, key: KeyCode) {
-    match key {
-        KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => app.close_help(),
-        _ => {}
-    }
+fn handle_help_keys(app: &mut App, key: KeyCode) -> color_eyre::Result<()> {
+    let delta = match key {
+        KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
+            app.close_help();
+            return Ok(());
+        }
+        KeyCode::Down | KeyCode::Char('j') => 1,
+        KeyCode::Up | KeyCode::Char('k') => -1,
+        KeyCode::PageDown | KeyCode::Char(' ') => 10,
+        KeyCode::PageUp => -10,
+        KeyCode::Home => i32::MIN,
+        KeyCode::End | KeyCode::Char('G') => i32::MAX,
+        _ => return Ok(()),
+    };
+    let (width, height) = crossterm::terminal::size()?;
+    app.scroll_help(delta, crate::ui::help_max_scroll(app, width, height));
+    Ok(())
 }
 
 /// Handle keys in the global grade entry popup.

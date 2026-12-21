@@ -109,20 +109,15 @@ impl Semester {
 
         let average = mean(&graded, weighted);
 
-        // Lowest grade among the courses not yet secured.
+        // The hardest course to pass, not the lowest grade: early on a low
+        // grade may only mean that little has been graded.
         let critical = self
             .courses
             .iter()
             .enumerate()
-            .filter(|(_, c)| {
-                matches!(
-                    c.outcome(),
-                    CourseOutcome::Failing | CourseOutcome::PendingGlobal
-                )
-            })
-            .filter_map(|(i, c)| c.final_grade().map(|g| (i, g)))
-            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(i, _)| i);
+            .filter_map(|(i, c)| Some((i, c.urgency()?, c.final_grade()?)))
+            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.2.total_cmp(&a.2)))
+            .map(|(i, ..)| i);
 
         let graded_evaluations: usize = self
             .courses

@@ -24,29 +24,11 @@
 
 use crate::model::{
     Category, CategoryRules, Course, DEFAULT_PASSING_GRADE, Evaluation, GlobalEligibility,
-    GlobalExamPolicy, MAX_GRADE, MIN_GRADE,
+    GlobalExamPolicy, MIN_GRADE, MinimumNotMetAction,
 };
 
+use super::numbers::{InvalidNumber, format_grade, parse_percent};
 use super::{App, InputField, Screen};
-
-/// Parse a decimal string that may use comma as the decimal separator.
-/// Normalises `,` → `.` before parsing.
-fn parse_decimal(s: &str) -> Result<f64, std::num::ParseFloatError> {
-    s.trim().replace(',', ".").parse::<f64>()
-}
-
-/// Format a grade for display in form fields.
-/// Shows decimals only when the value is not a whole number (e.g. 40.1 stays
-/// "40.1", but 55.0 becomes "55").
-fn format_grade(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-9 {
-        format!("{:.0}", v)
-    } else {
-        // Up to 2 decimal places, trimming trailing zeros
-        let s = format!("{:.2}", v);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
 
 impl App {
     // =========================================================================
@@ -142,15 +124,19 @@ impl App {
 
     pub fn confirm_course(&mut self) {
         let name = self.edit_name.trim().to_string();
-        let passing_grade: f64 = parse_decimal(&self.edit_passing_grade)
-            .unwrap_or(DEFAULT_PASSING_GRADE)
-            .clamp(MIN_GRADE, MAX_GRADE);
 
         if name.is_empty() {
             let msg = self.messages().name_required.to_string();
             self.set_warning(msg);
             return;
         }
+
+        let Ok(passing_grade) =
+            self.read_percent(InputField::PassingGrade, &self.edit_passing_grade.clone())
+        else {
+            return;
+        };
+        let passing_grade = passing_grade.unwrap_or(DEFAULT_PASSING_GRADE);
 
         // Kalk judges everything on 0-100; a passing grade from another scale
         // would be accepted and then rounded by 0-100 rules, silently turning
@@ -161,12 +147,19 @@ impl App {
             return;
         }
 
-        // Empty or unparsable means "no credits declared".
-        let credits: Option<u32> = self.edit_credits.trim().parse().ok().filter(|c| *c > 0);
+        // Empty or zero means "no credits declared".
+        let Ok(credits) = self.read_count(InputField::Credits, &self.edit_credits.clone()) else {
+            return;
+        };
+        let credits = credits.filter(|c| *c > 0);
 
         // Build global policy from form fields
-        let global_policy = self.build_global_policy();
-        let global_eligibility = self.build_global_eligibility();
+        let Ok(global_policy) = self.build_global_policy() else {
+            return;
+        };
+        let Ok(global_eligibility) = self.build_global_eligibility(&global_policy) else {
+            return;
+        };
 
         // Snapshot for undo (after validation, before mutation).
         self.push_undo();
@@ -214,39 +207,49 @@ impl App {
     }
 
     /// Build a `GlobalExamPolicy` from the current form fields.
-    fn build_global_policy(&self) -> GlobalExamPolicy {
-        match &self.edit_global_policy {
+    fn build_global_policy(&mut self) -> Result<GlobalExamPolicy, InvalidNumber> {
+        Ok(match &self.edit_global_policy {
             GlobalExamPolicy::None => GlobalExamPolicy::None,
             GlobalExamPolicy::Weighted { .. } => {
-                let sw = parse_decimal(&self.edit_global_semester_weight)
-                    .unwrap_or(70.0)
-                    .clamp(0.0, 100.0)
-                    / 100.0;
-                let gw = parse_decimal(&self.edit_global_exam_weight)
-                    .unwrap_or(30.0)
-                    .clamp(0.0, 100.0)
-                    / 100.0;
+                let semester = self.read_percent(
+                    InputField::GlobalSemesterWeight,
+                    &self.edit_global_semester_weight.clone(),
+                )?;
+                let exam = self.read_percent(
+                    InputField::GlobalExamWeight,
+                    &self.edit_global_exam_weight.clone(),
+                )?;
                 GlobalExamPolicy::Weighted {
-                    semester_weight: sw,
-                    global_weight: gw,
+                    semester_weight: semester.unwrap_or(70.0) / 100.0,
+                    global_weight: exam.unwrap_or(30.0) / 100.0,
                 }
             }
             GlobalExamPolicy::ReplacesWorstGrade => GlobalExamPolicy::ReplacesWorstGrade,
-        }
+        })
     }
 
     /// Build `GlobalEligibility` from the current form fields.
-    fn build_global_eligibility(&self) -> GlobalEligibility {
-        GlobalEligibility {
-            min_grade: parse_decimal(&self.edit_global_min_grade)
-                .ok()
-                .map(|g| g.clamp(MIN_GRADE, MAX_GRADE)),
+    fn build_global_eligibility(
+        &mut self,
+        policy: &GlobalExamPolicy,
+    ) -> Result<GlobalEligibility, InvalidNumber> {
+        // Without a global exam the field is hidden, so it cannot be fixed.
+        let min_grade = if *policy == GlobalExamPolicy::None {
+            None
+        } else {
+            self.read_percent(
+                InputField::GlobalMinGrade,
+                &self.edit_global_min_grade.clone(),
+            )?
+        };
+        Ok(GlobalEligibility {
+            min_grade,
             // Editing a category-conditional global is not exposed in the
             // form yet; keep whatever the course already carries.
             only_if_category_below: self
                 .current_course()
                 .and_then(|c| c.global_eligibility.only_if_category_below.clone()),
-        }
+        })
     }
 
     // =========================================================================
@@ -321,35 +324,31 @@ impl App {
     }
 
     /// Build a `CategoryRules` from the current editing state.
-    fn build_rules_from_fields(&self) -> CategoryRules {
-        let drop_lowest = self.edit_drop_lowest;
-
-        let minimum_average = if self.edit_min_average.trim().is_empty() {
-            None
+    fn build_rules_from_fields(&mut self) -> Result<CategoryRules, InvalidNumber> {
+        let minimum_average =
+            self.read_percent(InputField::MinimumAverage, &self.edit_min_average.clone())?;
+        let minimum_per_evaluation =
+            self.read_percent(InputField::MinPerEval, &self.edit_min_per_eval.clone())?;
+        let minimum_one_eval =
+            self.read_percent(InputField::MinOneEval, &self.edit_min_one_eval.clone())?;
+        // The ceiling is only on screen while an action uses it.
+        let uses_cap = [
+            self.edit_on_min_not_met,
+            self.edit_on_min_per_eval_not_met,
+            self.edit_on_min_one_eval_not_met,
+        ]
+        .contains(&MinimumNotMetAction::CapFinalGrade);
+        let cap_final_grade = if uses_cap {
+            self.read_percent(
+                InputField::CapFinalGrade,
+                &self.edit_cap_final_grade.clone(),
+            )?
         } else {
-            parse_decimal(&self.edit_min_average)
-                .ok()
-                .map(|v| v.clamp(MIN_GRADE, MAX_GRADE))
+            parse_percent(&self.edit_cap_final_grade).unwrap_or(None)
         };
 
-        let minimum_per_evaluation = if self.edit_min_per_eval.trim().is_empty() {
-            None
-        } else {
-            parse_decimal(&self.edit_min_per_eval)
-                .ok()
-                .map(|v| v.clamp(MIN_GRADE, MAX_GRADE))
-        };
-
-        let minimum_one_eval = if self.edit_min_one_eval.trim().is_empty() {
-            None
-        } else {
-            parse_decimal(&self.edit_min_one_eval)
-                .ok()
-                .map(|v| v.clamp(MIN_GRADE, MAX_GRADE))
-        };
-
-        CategoryRules {
-            drop_lowest,
+        Ok(CategoryRules {
+            drop_lowest: self.edit_drop_lowest,
             averaging_method: self.edit_averaging_method,
             minimum_average,
             on_minimum_not_met: self.edit_on_min_not_met,
@@ -359,22 +358,17 @@ impl App {
             on_min_one_eval_not_met: self.edit_on_min_one_eval_not_met,
             round_before_weighting: self.edit_round_before_weighting,
             weighted_evaluations: self.edit_weighted_evaluations,
-            cap_final_grade: parse_decimal(&self.edit_cap_final_grade)
-                .ok()
-                .map(|v| v.clamp(MIN_GRADE, MAX_GRADE)),
+            cap_final_grade,
             // Prerequisites are edited nowhere yet; preserve what is stored.
             requires_categories: self
                 .current_category()
                 .map(|c| c.rules.requires_categories.clone())
                 .unwrap_or_default(),
-        }
+        })
     }
 
     pub fn confirm_category(&mut self) {
         let name = self.edit_name.trim().to_string();
-        let weight: f64 = parse_decimal(&self.edit_weight)
-            .unwrap_or(MIN_GRADE)
-            .clamp(MIN_GRADE, MAX_GRADE);
 
         if name.is_empty() {
             let msg = self.messages().name_required.to_string();
@@ -382,7 +376,15 @@ impl App {
             return;
         }
 
-        let rules = self.build_rules_from_fields();
+        let Ok(weight) = self.read_percent(InputField::Weight, &self.edit_weight.clone()) else {
+            return;
+        };
+        let weight = weight.unwrap_or(MIN_GRADE);
+        let Ok(rules) = self.build_rules_from_fields() else {
+            // The field at fault may sit in the collapsed section.
+            self.show_advanced_rules = true;
+            return;
+        };
         let selected_cat = self.selected_category;
 
         // Snapshot for undo (after validation, before mutation).
@@ -448,25 +450,32 @@ impl App {
         self.edit_eval_weight = weight.map(format_grade).unwrap_or_default();
     }
 
+    /// Open the selected evaluation with `digit` as the start of its new
+    /// grade, so entering one is typing it and pressing Enter.
+    pub fn start_quick_grade(&mut self, digit: char) {
+        if self.is_on_virtual_global() {
+            self.start_global_grade_entry();
+            self.edit_global_grade = digit.to_string();
+        } else if self.current_evaluation().is_some() {
+            self.start_edit_evaluation();
+            self.edit_grade = digit.to_string();
+        }
+    }
+
     pub fn confirm_evaluation(&mut self) {
         let name = self.edit_name.trim().to_string();
-        let grade: Option<f64> = if self.edit_grade.trim().is_empty() {
-            None
-        } else {
-            parse_decimal(&self.edit_grade)
-                .ok()
-                .map(|g: f64| g.clamp(MIN_GRADE, MAX_GRADE))
+        let Ok(grade) = self.read_percent(InputField::Grade, &self.edit_grade.clone()) else {
+            return;
         };
 
-        // Parse evaluation weight (only relevant for weighted-evaluations categories)
-        let eval_weight: Option<f64> = if self.category_has_weighted_evals() {
-            if self.edit_eval_weight.trim().is_empty() {
-                Some(0.0)
-            } else {
-                parse_decimal(&self.edit_eval_weight)
-                    .ok()
-                    .map(|w: f64| w.clamp(MIN_GRADE, MAX_GRADE))
-            }
+        // Only categories with individually weighted evaluations use it.
+        let eval_weight = if self.category_has_weighted_evals() {
+            let Ok(weight) =
+                self.read_percent(InputField::EvalWeight, &self.edit_eval_weight.clone())
+            else {
+                return;
+            };
+            Some(weight.unwrap_or(MIN_GRADE))
         } else {
             None
         };

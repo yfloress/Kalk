@@ -17,7 +17,8 @@
 
 //! Dashboard metrics and their responsive presentation on Home.
 
-use super::helpers::focused_border_style;
+use super::course_summary::needed_scope;
+use super::helpers::{focused_border_style, truncate};
 use super::home::draw_wordmark;
 use super::theme::{Theme, theme};
 use crate::app::App;
@@ -33,7 +34,7 @@ use ratatui::{
 };
 
 /// Width of the label column in the metrics pane.
-const LABEL_W: usize = 14;
+const LABEL_W: usize = 16;
 
 const BAR_FULL: &str = "\u{2588}";
 const BAR_EMPTY: &str = "\u{2591}";
@@ -406,15 +407,7 @@ fn critical_detail(course: &Course, m: &crate::i18n::Messages) -> String {
             let Some(value) = needed.value else {
                 return grade;
             };
-            let scope = match course.next_ungraded() {
-                Some((ci, ei)) if needed.spread_over == 1 => course
-                    .categories
-                    .get(ci)
-                    .and_then(|c| c.evaluations.get(ei))
-                    .map(|e| format!("{} {}", m.metric_in, e.name))
-                    .unwrap_or_default(),
-                _ => m.metric_in_each_open.to_string(),
-            };
+            let scope = needed_scope(course, needed.spread_over, m);
             format!(
                 "{}  \u{b7}  {} {:.0} {}",
                 grade,
@@ -613,15 +606,6 @@ fn scale(value: usize, total: usize, width: usize) -> usize {
         return 0;
     }
     ((value * width).div_ceil(total)).min(width)
-}
-
-fn truncate(s: &str, width: usize) -> String {
-    if s.chars().count() <= width {
-        return s.to_string();
-    }
-    let mut out: String = s.chars().take(width.saturating_sub(1)).collect();
-    out.push('\u{2026}');
-    out
 }
 
 /// One "Label      value" row, label muted and value coloured.

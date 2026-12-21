@@ -34,7 +34,6 @@ pub const EN: Messages = Messages {
     select_course_to_view: "Select a course to view categories.",
     select_category_to_view: "Select a category to view evaluations.",
     select_course_first: "Select a course first.",
-    course_average: "Course Average",
     no_grades_yet: "No grades yet",
     passed: "PASSED",
     failed: "FAILED",
@@ -45,7 +44,6 @@ pub const EN: Messages = Messages {
 
     // Weight validation
     weights_ok: "OK",
-    header_passes_with: "Passes at",
     header_weights: "Weights",
     weights_warning: "Only",
     weights_error: "Err:",
@@ -85,7 +83,7 @@ pub const EN: Messages = Messages {
     delete_evaluation_question: "Delete this evaluation?",
     delete_course_warning: "All categories and evaluations will be lost.",
     delete_category_warning: "All evaluations in this category will be lost.",
-    delete_evaluation_warning: "This action cannot be undone.",
+    delete_evaluation_warning: "You can undo this afterwards.",
     save_as_template_title: "Save as Template",
     delete_template: "Delete Template",
     delete_template_question: "Delete",
@@ -154,7 +152,7 @@ pub const EN: Messages = Messages {
     need_grade_impossible: "impossible, max is 100",
     need_grade_any: "already passing with any grade",
     need_grade_in_eval: "in this eval to pass",
-    need_grade_in_each_open: "in each pending evaluation to pass",
+    need_grade_in_each_open: "in each pending one",
     need_grade_global_only: "Only the global exam can save the course",
 
     // Category rules labels
@@ -200,7 +198,6 @@ pub const EN: Messages = Messages {
     // Status indicators for rules
     rules_active: "Rules",
     minimum_not_met: "below minimum",
-    needs_global: "NEEDS GLOBAL",
     grade_capped_by: "capped by",
     dropped: "dropped",
     eval_below_min: "Below min",
@@ -229,8 +226,8 @@ pub const EN: Messages = Messages {
     settings_nerd_fonts_desc: "Use Nerd Font glyphs (requires a patched font)",
     settings_language: "Language",
     settings_language_desc: "Choose the language used throughout Kalk.",
-    settings_animations: "Transitions",
-    settings_animations_desc: "Brief transitions when opening dialogs.",
+    settings_animations: "Animations",
+    settings_animations_desc: "Animate grade changes, dialogs and screens.",
     settings_mouse_scroll: "Mouse Wheel Scroll",
     settings_mouse_scroll_desc: "Scroll lists with the mouse wheel; capture blocks the terminal's own text selection.",
     enabled: "Enabled",
@@ -271,6 +268,7 @@ pub const EN: Messages = Messages {
     help_close_popup: "Close popup / cancel",
     help_new_generic: "New (course / category / evaluation)",
     help_edit_selected: "Edit selected item",
+    help_quick_grade: "Type a grade directly",
     help_delete_selected: "Delete selected item",
 
     // AI import wizard
@@ -441,6 +439,8 @@ next to an action that names it:
     semester_name_prefix: "Semester",
     unsupported_scale: "Kalk only supports the 0-100 scale for now. Convert your grades (1-7: (g-1)/6*100).",
     name_required: "The name cannot be empty.",
+    percent_invalid: "Enter a number from 0 to 100.",
+    count_invalid: "Enter a whole number.",
     bulk_count_invalid: "Enter a count of 1 or more.",
     import_requires_first: "Requires other categories first",
     attendance_title: "Attendance",
@@ -455,7 +455,11 @@ next to an action that names it:
     attendance_open: "Attendance",
     action_cap_final_grade: "Caps the final grade",
     metric_ceiling: "Ceiling",
-    metric_margin: "Margin",
+    metric_goal: "Goal",
+    path_secured: "Passing even with zeros ahead",
+    effort_on_track: "On track",
+    effort_demanding: "Demanding, but possible",
+    effort_steep: "Very hard, still possible",
     welcome_language_title: "Choose your language",
     welcome_fonts_title: "Nerd Font icons",
     welcome_fonts_question: "Do these icons display correctly?",

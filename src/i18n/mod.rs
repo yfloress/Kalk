@@ -61,7 +61,6 @@ pub struct Messages {
     pub select_course_to_view: &'static str,
     pub select_category_to_view: &'static str,
     pub select_course_first: &'static str,
-    pub course_average: &'static str,
     pub no_grades_yet: &'static str,
     pub passed: &'static str,
     pub failed: &'static str,
@@ -72,7 +71,6 @@ pub struct Messages {
 
     // Weight validation
     pub weights_ok: &'static str,
-    pub header_passes_with: &'static str,
     pub header_weights: &'static str,
     pub weights_warning: &'static str,
     pub weights_error: &'static str,
@@ -229,7 +227,6 @@ pub struct Messages {
     // Status indicators for rules
     pub rules_active: &'static str,
     pub minimum_not_met: &'static str,
-    pub needs_global: &'static str,
     pub grade_capped_by: &'static str,
     pub dropped: &'static str,
     pub eval_below_min: &'static str,
@@ -300,6 +297,7 @@ pub struct Messages {
     pub help_close_popup: &'static str,
     pub help_new_generic: &'static str,
     pub help_edit_selected: &'static str,
+    pub help_quick_grade: &'static str,
     pub help_delete_selected: &'static str,
 
     // AI import wizard
@@ -339,6 +337,8 @@ pub struct Messages {
     pub semester_name_prefix: &'static str,
     pub unsupported_scale: &'static str,
     pub name_required: &'static str,
+    pub percent_invalid: &'static str,
+    pub count_invalid: &'static str,
     pub bulk_count_invalid: &'static str,
     pub import_requires_first: &'static str,
     pub attendance_title: &'static str,
@@ -353,7 +353,11 @@ pub struct Messages {
     pub attendance_open: &'static str,
     pub action_cap_final_grade: &'static str,
     pub metric_ceiling: &'static str,
-    pub metric_margin: &'static str,
+    pub metric_goal: &'static str,
+    pub path_secured: &'static str,
+    pub effort_on_track: &'static str,
+    pub effort_demanding: &'static str,
+    pub effort_steep: &'static str,
     pub welcome_language_title: &'static str,
     pub welcome_fonts_title: &'static str,
     pub welcome_fonts_question: &'static str,

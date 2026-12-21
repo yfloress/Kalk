@@ -30,7 +30,7 @@ use ratatui::{
 use crate::app::App;
 
 use super::helpers::{
-    centered_rect, draw_scrollbar, focused_border_style, render_delete_confirmation,
+    centered_rows, draw_scrollbar, focused_border_style, render_delete_confirmation,
     render_input_field,
 };
 use super::home_metrics::draw_metrics;
@@ -235,7 +235,7 @@ fn draw_home_footer(frame: &mut Frame, app: &App, area: Rect) {
 pub fn draw_semester_popup(frame: &mut Frame, app: &App, is_new: bool) {
     let m = app.messages();
 
-    let area = centered_rect(50, 20, frame.area());
+    let area = centered_rows(50, 6, frame.area());
     frame.render_widget(Clear, area);
 
     let title = if is_new {
