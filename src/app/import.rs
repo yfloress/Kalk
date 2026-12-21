@@ -57,6 +57,10 @@ pub struct ImportSchema {
     pub global_exam: Option<ImportGlobal>,
     #[serde(default)]
     pub categories: Vec<ImportCategory>,
+    /// What the AI assumed or could not express, for the student to check.
+    /// Shown in the preview and not kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 fn default_schema_version() -> u32 {
@@ -74,6 +78,9 @@ pub struct ImportGlobal {
     pub semester_weight: Option<f64>,
     #[serde(default)]
     pub global_weight: Option<f64>,
+    /// Category whose worst grade `replaces_worst` replaces.
+    #[serde(default)]
+    pub replaces_in_category: Option<String>,
     #[serde(default)]
     pub min_grade: Option<f64>,
     /// Only eligible while this category averages below `below_average`.
@@ -112,7 +119,8 @@ pub struct ImportCategory {
     pub minimum_per_evaluation: Option<f64>,
     #[serde(default)]
     pub minimum_one_eval: Option<f64>,
-    /// Each one of `"final_equals_average"`, `"requires_global"`, `"fail_course"`.
+    /// Each one of `"final_equals_average"`, `"requires_global"`,
+    /// `"fail_course"`, `"cap_final_grade"`.
     #[serde(default)]
     pub on_minimum_not_met: Option<String>,
     #[serde(default)]
@@ -186,32 +194,16 @@ impl ImportError {
 // Parsing
 // =============================================================================
 
-/// Strip markdown code fences (```json ... ``` or ``` ... ```) and trim.
-///
-/// AIs frequently wrap JSON in code fences even when explicitly told not to.
-/// This makes the parser tolerant of that.
+/// The JSON object inside `raw`, without whatever an AI put around it: code
+/// fences, a greeting, a closing remark. All of it comes back when there is no
+/// object, for the parser to complain about.
 pub fn sanitize_json_input(raw: &str) -> String {
-    let trimmed = raw.trim();
-
-    // Strip opening fence in either form.
-    let no_open = if let Some(rest) = trimmed.strip_prefix("```json") {
-        rest.trim_start()
-    } else if let Some(rest) = trimmed.strip_prefix("```JSON") {
-        rest.trim_start()
-    } else if let Some(rest) = trimmed.strip_prefix("```") {
-        rest.trim_start()
-    } else {
-        trimmed
-    };
-
-    // Strip closing fence.
-    let no_close = no_open
-        .trim_end()
-        .strip_suffix("```")
-        .unwrap_or(no_open)
-        .trim();
-
-    no_close.to_string()
+    let object = raw
+        .find('{')
+        .zip(raw.rfind('}'))
+        .filter(|(start, end)| start < end)
+        .map(|(start, end)| &raw[start..=end]);
+    object.unwrap_or(raw.trim()).to_string()
 }
 
 /// Parse raw clipboard text into a validated [`ImportSchema`].
@@ -276,16 +268,16 @@ pub fn to_course(schema: &ImportSchema, existing_names: &[&str], copy_suffix: &s
         course.global_eligibility = GlobalEligibility {
             min_grade: g.min_grade,
             only_if_category_below: g.only_if_category_below.as_ref().and_then(|c| {
-                schema
-                    .categories
-                    .iter()
-                    .position(|ic| ic.name == c.category)
-                    .map(|idx| CategoryThreshold {
-                        category_idx: idx,
-                        average: c.below_average,
-                    })
+                category_index(schema, &c.category).map(|idx| CategoryThreshold {
+                    category_idx: idx,
+                    average: c.below_average,
+                })
             }),
         };
+        course.global_target_category = g
+            .replaces_in_category
+            .as_ref()
+            .and_then(|name| category_index(schema, name));
         course.global_outcome = GlobalOutcome {
             cap_if_passed: g.cap_if_passed,
             cap_if_failed: g.cap_if_failed,
@@ -327,7 +319,7 @@ pub fn to_course(schema: &ImportSchema, existing_names: &[&str], copy_suffix: &s
                 requires_categories: ic
                     .requires_categories
                     .iter()
-                    .filter_map(|name| schema.categories.iter().position(|c| &c.name == name))
+                    .filter_map(|name| category_index(schema, name))
                     .collect(),
             };
 
@@ -336,6 +328,16 @@ pub fn to_course(schema: &ImportSchema, existing_names: &[&str], copy_suffix: &s
         .collect();
 
     course
+}
+
+/// Position of the category called `name`. An AI may change its case or leave
+/// a space behind when it writes the name a second time.
+fn category_index(schema: &ImportSchema, name: &str) -> Option<usize> {
+    let plain = |name: &str| name.trim().to_lowercase();
+    schema
+        .categories
+        .iter()
+        .position(|category| plain(&category.name) == plain(name))
 }
 
 /// The global weights are fractions, but the course form shows them as
@@ -625,37 +627,115 @@ mod tests {
         }
     }
 
+    /// The complete JSON examples of a prompt, one per line.
+    fn examples(prompt: &str) -> Vec<&str> {
+        prompt
+            .lines()
+            .filter(|line| line.starts_with(r#"{"schema_version""#))
+            .collect()
+    }
+
+    /// Every key in `value`, however deep.
+    fn keys(value: &serde_json::Value) -> std::collections::BTreeSet<String> {
+        use serde_json::Value;
+        match value {
+            Value::Object(map) => map
+                .iter()
+                .flat_map(|(key, value)| std::iter::once(key.clone()).chain(keys(value)))
+                .collect(),
+            Value::Array(items) => items.iter().flat_map(keys).collect(),
+            _ => Default::default(),
+        }
+    }
+
     #[test]
-    fn prompt_documents_every_importable_field() {
-        // The prompt is the only thing that makes the AI emit these, so a new
-        // schema field that never reaches the prompt is a silent dead end.
+    fn prompt_and_schema_have_exactly_the_same_fields() {
+        // The prompt is the only thing that makes the AI emit a field, so one
+        // that never reaches it is a silent dead end; and one it invents is
+        // discarded just as silently. The fields come from the schema itself,
+        // so a new one fails here until the prompt explains it.
         for prompt in [crate::i18n::EN.import_prompt, crate::i18n::ES.import_prompt] {
-            for field in [
-                "credits",
-                "passing_grade",
-                "minimum_average",
-                "minimum_per_evaluation",
-                "minimum_one_eval",
-                "on_minimum_not_met",
-                "on_min_per_eval_not_met",
-                "on_min_one_eval_not_met",
-                "drop_lowest",
-                "averaging_method",
-                "round_before_weighting",
-                "weighted_evaluations",
-                "semester_weight",
-                "global_weight",
-                "min_grade",
-                "cap_final_grade",
-                "requires_categories",
-                "only_if_category_below",
-                "cap_if_passed",
-                "cap_if_failed",
-                "required_percent",
-            ] {
-                assert!(prompt.contains(field), "prompt is missing {field}");
+            let mut known = std::collections::BTreeSet::new();
+            for example in examples(prompt) {
+                let schema = parse(example).unwrap();
+                known.extend(keys(&serde_json::to_value(&schema).unwrap()));
+            }
+            let shape = &prompt[..prompt
+                .find("EJEMPLO 1")
+                .or(prompt.find("EXAMPLE 1"))
+                .unwrap()];
+            for field in &known {
+                let mentions = shape.matches(&format!("\"{field}\"")).count();
+                assert!(mentions > 0, "{field} is not in the shape");
+                let obvious = [
+                    "schema_version",
+                    "name",
+                    "categories",
+                    "category",
+                    "attendance",
+                    "global_exam",
+                ];
+                if !obvious.contains(&field.as_str()) {
+                    let explained = shape.matches(field.as_str()).count();
+                    assert!(explained > 1, "{field} is never explained");
+                }
+            }
+            for example in examples(prompt) {
+                let written = keys(&serde_json::from_str(example).unwrap());
+                let unknown: Vec<_> = written.difference(&known).collect();
+                assert!(unknown.is_empty(), "invented fields: {unknown:?}");
             }
         }
+    }
+
+    #[test]
+    fn prompt_examples_follow_their_own_rules() {
+        // An AI copies the examples more faithfully than the instructions.
+        for prompt in [crate::i18n::EN.import_prompt, crate::i18n::ES.import_prompt] {
+            assert_eq!(examples(prompt).len(), 3);
+            for example in examples(prompt) {
+                let schema = parse(example).unwrap();
+                assert!((total_weight(&schema) - 100.0).abs() < 0.01);
+                let course = to_course(&schema, &[], "copy");
+                for (category, imported) in course.categories.iter().zip(&schema.categories) {
+                    if category.rules.weighted_evaluations {
+                        let total = category.total_eval_weight();
+                        assert!((total - 100.0).abs() < 0.01, "{}", category.name);
+                    }
+                    let actions = [
+                        category.rules.on_minimum_not_met,
+                        category.rules.on_min_per_eval_not_met,
+                        category.rules.on_min_one_eval_not_met,
+                    ];
+                    if actions.contains(&MinimumNotMetAction::CapFinalGrade) {
+                        assert!(category.rules.cap_final_grade < Some(schema.passing_grade));
+                    }
+                    let named = imported.requires_categories.len();
+                    assert_eq!(category.rules.requires_categories.len(), named);
+                }
+                let global = schema.global_exam.unwrap();
+                assert_eq!(
+                    global.replaces_in_category.is_some(),
+                    course.global_target_category.is_some()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn category_names_match_despite_case_and_spaces() {
+        let raw = r#"{"name":"X","categories":[{"name":"Labs","weight":40},
+            {"name":"Pruebas","weight":60}],
+            "global_exam":{"policy":"replaces_worst","replaces_in_category":" pruebas "}}"#;
+        let course = to_course(&parse(raw).unwrap(), &[], "copy");
+        assert_eq!(course.global_target_category, Some(1));
+    }
+
+    #[test]
+    fn json_is_found_inside_a_chatty_answer() {
+        let raw = "Claro, aquí está:\n```json\n{\"name\":\"X\",\"categories\":[{\"name\":\"A\",\"weight\":100}]}\n```\n¡Éxito!";
+        assert_eq!(parse(raw).unwrap().name, "X");
+        assert_eq!(sanitize_json_input("  no json  "), "no json");
     }
 
     #[test]

@@ -233,7 +233,7 @@ cargo run --release
 ```
 
 Press `?` inside any editor popup for contextual help, or see the
-[README](../README.md) for the full keybindings reference.
+[README](../README_EN.md) for the main shortcuts. `?` lists them all.
 
 ---
 

@@ -100,7 +100,7 @@ pub const ES: Messages = Messages {
     description: "Descripción",
     current_total: "Total actual",
     will_save_categories: "Guardará categorías de",
-    need_to_pass: "Necesitas para Aprobar",
+    need_to_pass: "Para aprobar",
 
     // Template category names
     tpl_exam: "Certamen",
@@ -143,13 +143,6 @@ pub const ES: Messages = Messages {
     unknown: "Desconocido",
     empty_template_desc: "Plantilla vacía",
     template_suffix: "Plantilla",
-    passing: "aprobando",
-    below_passing: "bajo aprobación",
-    need_grade_impossible: "imposible, máximo es 100",
-    need_grade_any: "ya aprobando con cualquier nota",
-    need_grade_in_eval: "en esta eval para aprobar",
-    need_grade_in_each_open: "en cada pendiente",
-    need_grade_global_only: "Sólo el global puede salvar el ramo",
 
     // Category rules labels
     advanced_rules: "Reglas Avanzadas",
@@ -211,7 +204,6 @@ pub const ES: Messages = Messages {
     global_exam_weight: "Peso Global % (ej: 30)",
     global_min_grade: "Nota Min. para Global",
     global_grade: "Nota Global",
-    global_needed: "Necesitas en global",
     global_result: "Despues del global",
     global_no_policy: "Sin global disponible",
 
@@ -295,142 +287,173 @@ pub const ES: Messages = Messages {
     import_saved_template: "Guardado como plantilla de usuario",
     import_copy_suffix: "copia",
     import_renamed_to: "Renombrado a",
-    import_prompt: r#"Estás ayudando a un estudiante a importar el programa de un ramo a Kalk (un gestor de notas en TUI).
+    import_prompt: r#"Estás ayudando a un estudiante a importar el programa de un ramo a Kalk, un gestor de notas que calcula qué necesita para aprobar.
 
-El usuario adjuntará un PDF o imagen con el programa del ramo. Léelo con cuidado y extrae la estructura de evaluación.
+El estudiante adjuntará un PDF, una imagen o el texto del programa. Léelo completo, incluidas las notas al pie y los reglamentos: las reglas que reprueban suelen estar ahí. Extrae cómo se calcula la nota final.
 
-Responde EXCLUSIVAMENTE con un objeto JSON — sin texto adicional, sin code fences de markdown, nada antes ni después — que cumpla este schema:
+Responde EXCLUSIVAMENTE con un objeto JSON con esta forma:
 
 {
   "schema_version": 1,
   "name": "<nombre del ramo>",
-  "passing_grade": <número, default 55>,
+  "passing_grade": <0..100, default 55>,
   "credits": <entero o null>,
   "attendance": {
-    "required_percent": <número o null>,
+    "required_percent": <0..100 o null>,
     "if_not_met": "<warn_only | fails_course>"
   },
   "global_exam": {
     "policy": "<none | weighted | replaces_worst>",
-    "semester_weight": <0..1 si policy es weighted, sino null>,
-    "global_weight":   <0..1 si policy es weighted, sino null>,
-    "min_grade":       <número o null>,
-    "only_if_category_below": { "category": "<nombre categoría>", "below_average": <número> } | null,
-    "cap_if_passed": <número o null>,
-    "cap_if_failed": <número o null>
+    "semester_weight": <0..1 si policy es weighted, si no null>,
+    "global_weight":   <0..1 si policy es weighted, si no null>,
+    "replaces_in_category": "<nombre de categoría si policy es replaces_worst>" | null,
+    "min_grade":       <0..100 o null>,
+    "only_if_category_below": { "category": "<nombre de categoría>", "below_average": <0..100> } | null,
+    "cap_if_passed": <0..100 o null>,
+    "cap_if_failed": <0..100 o null>
   },
   "categories": [
     {
       "name": "<nombre de la categoría>",
-      "weight": <0..100>,
+      "weight": <0..100, porcentaje de la nota final>,
       "drop_lowest": <entero, default 0>,
-      "minimum_average": <número o null>,
-      "minimum_per_evaluation": <número o null>,
-      "minimum_one_eval": <número o null>,
+      "minimum_average": <0..100 o null>,
+      "minimum_per_evaluation": <0..100 o null>,
+      "minimum_one_eval": <0..100 o null>,
       "on_minimum_not_met":          "<final_equals_average | requires_global | fail_course | cap_final_grade>",
       "on_min_per_eval_not_met":     "<final_equals_average | requires_global | fail_course | cap_final_grade>",
       "on_min_one_eval_not_met":     "<final_equals_average | requires_global | fail_course | cap_final_grade>",
-      "cap_final_grade": <número o null>,
-      "requires_categories": ["<nombre categoría>", ...],
+      "cap_final_grade": <0..100 o null>,
+      "requires_categories": ["<nombre de categoría>", ...],
       "weighted_evaluations": <true | false>,
       "averaging_method": "<arithmetic | geometric>",
       "round_before_weighting": <true | false>,
       "evaluations": [
-        { "name": "<nombre eval>", "grade": <número o null>, "weight": <0..100 o null> }
+        { "name": "<nombre>", "grade": <0..100 o null>, "weight": <0..100 o null> }
       ]
     }
-  ]
+  ],
+  "notes": ["<aviso para el estudiante>", ...]
 }
 
-Reglas:
+SALIDA
+- Sólo el JSON: sin code fences, comentarios ni texto antes o después.
+- Los números van sin comillas, sin "%" y con punto decimal: 62.5.
+- Usa null para lo que el programa no diga. Nunca adivines en silencio: si
+  tuviste que suponer algo, dilo en "notes".
+- Mantén los nombres en el idioma del programa. Cuando un campo nombre una
+  categoría, escríbela idéntica a su "name".
+- No agregues campos: todo lo que esté fuera de este esquema se descarta.
 
-Salida
-- Devuelve SOLO el JSON. Sin code fences, sin comentarios, sin explicaciones.
-- Usa null para todo lo que el programa no declare. Nunca adivines.
-- Mantén los nombres (campos "name") en el idioma del programa.
+ESCALA
+- En Kalk todo va de 0 a 100. Si el programa usa otra escala, convierte TODAS
+  las notas que menciona: la de aprobación, los mínimos, los topes y los
+  umbrales. No conviertas los pesos ni la asistencia.
+  * De 1-7 a 0-100: (nota - 1) / 6 * 100. Así 4.0 es 50, 5.5 es 75 y un
+    mínimo de 3.5 es 41.67.
+  * De 0-10: multiplica por 10. De 0-20: multiplica por 5.
+  * Con letras no hay conversión fiel: usa 55 en "passing_grade", deja las
+    notas en null y avísalo en "notes".
+- "passing_grade" es 55 si el programa no dice con cuánto se aprueba.
+- "grade" es la nota que el estudiante ya obtuvo. Casi siempre es null.
 
-Notas
-- Todas las notas en Kalk van en escala 0-100, y "passing_grade" también.
-- Si el programa usa otra escala, conviértela proporcionalmente y no lo
-  comentes: de 1-7 a 0-100 es (nota - 1) / 6 * 100, así un 4.0 de aprobación
-  queda en 50 y un 5.5 en 75. Una escala 0-10 se multiplica por 10. Las notas
-  por letra no tienen conversión fiel — deja las notas en null y pon
-  passing_grade en 55.
-- Si no se menciona passing_grade, usa 55.
-- No inventes notas — deja "grade" en null salvo que el programa entregue
-  literalmente la nota del estudiante.
-- Genera nombres de evaluación tipo "C1", "C2", "Tarea 1", "Lab 1", "Quiz 1"
-  según lo que indique el programa.
+CATEGORÍAS Y PESOS
+- Una categoría agrupa evaluaciones que comparten peso y reglas: "Certámenes"
+  70%, "Controles" 30%. Los pesos de las categorías suman 100.
+- Si todas las evaluaciones de una categoría pesan lo mismo,
+  "weighted_evaluations" es false y cada "weight" es null.
+- Si pesan distinto, "weighted_evaluations" es true y cada "weight" es el
+  porcentaje DENTRO de la categoría. Suman 100 entre ellas.
+- Muchos programas dan el peso de cada evaluación sobre el ramo. Conviértelo:
+  "C1 20%, C2 20%, C3 30%, Proyecto 30%" es la categoría "Certámenes" con peso
+  70 y evaluaciones de 28.57, 28.57 y 42.86, más "Proyecto" con peso 30.
+- Si hay grupos dentro de grupos, multiplica: "Cátedra 80% (certámenes 75%,
+  controles 25%), Laboratorio 20%" son Certámenes 60, Controles 20 y
+  Laboratorio 20.
+- Si el programa dice cuántas evaluaciones hay, créalas todas: "C1", "C2",
+  "Control 1", "Lab 1". Si no lo dice, deja "evaluations" en [] y avísalo.
+- Si los pesos del programa no suman 100, cópialos como están y avísalo.
+- "drop_lowest": cuántas de las peores notas se eliminan. No funciona junto con
+  "weighted_evaluations".
+- "averaging_method": "geometric" sólo si el programa pide media geométrica.
+- "round_before_weighting": true si el promedio de la categoría se redondea a
+  entero antes de aplicar su peso.
 
-Estructura
-- Una categoría es un grupo ponderado de evaluaciones: "Certámenes" al 60%,
-  "Laboratorios" al 40%.
-- Los pesos de las categorías DEBEN sumar 100. Ajusta si el programa es ambiguo.
-- "weighted_evaluations": true cuando las evaluaciones dentro de una categoría
-  pesan distinto ("el primer informe vale 20%, los otros dos 40% cada uno").
-  Entonces cada evaluación necesita su "weight" y DEBEN sumar 100. Cuando es
-  false, deja todos los "weight" en null y se promedian por igual.
-- "drop_lowest": cuántas de las peores notas descarta la categoría. 0 si el
-  programa no lo permite.
-- "averaging_method": "geometric" sólo cuando el programa pida literalmente
-  media geométrica, que castiga una nota baja mucho más que el promedio
-  normal. Si no, "arithmetic".
-- "round_before_weighting": true cuando el promedio de la categoría se redondea
-  a entero antes de aplicar su peso.
-- "credits" son los créditos del ramo (SCT, ECTS, o lo que use la institución).
-  Null si el programa no los indica.
+MÍNIMOS
+Un mínimo es algo que hay que cumplir aparte del promedio. Hay tres, y cada uno
+lleva su consecuencia:
+- "minimum_average" con "on_minimum_not_met": el promedio de la categoría.
+- "minimum_per_evaluation" con "on_min_per_eval_not_met": CADA evaluación.
+- "minimum_one_eval" con "on_min_one_eval_not_met": AL MENOS UNA evaluación.
 
-Mínimos, y qué pasa al incumplirlos
-- "minimum_average"        — la categoría debe promediar al menos esto.
-- "minimum_per_evaluation" — CADA evaluación debe alcanzar al menos esto.
-- "minimum_one_eval"       — AL MENOS UNA evaluación debe alcanzar esto.
-  Cada uno tiene su "on_..._not_met" que dice qué significa incumplirlo:
-  * "final_equals_average" — la nota final pasa a ser el promedio de esa
-    categoría.
-  * "requires_global"      — el estudiante debe rendir el examen global.
-  * "fail_course"          — el ramo se reprueba directamente.
-  * "cap_final_grade"      — la nota final no puede superar "cap_final_grade".
-    Úsalo para redacciones como "si el promedio de controles es 50 o menos, la
-    nota final se topa en 54": no se reprueba de inmediato, simplemente no se
-    puede subir del techo. Acompáñalo siempre de "cap_final_grade".
-- Pon una acción sólo cuando el programa declare el mínimo correspondiente; si
-  no, deja "final_equals_average". Lee con cuidado: "debe promediar 50 para
-  aprobar el ramo" es fail_course, mientras que "debe promediar 50 o va a
-  global" es requires_global. Equivocarse acá cambia si al estudiante se le
-  dice que aprobó.
+El mínimo se cumple al igualarlo. "Si el promedio es 50 o menos" se incumple con
+50, así que el mínimo es 51.
 
-Examen global / recuperativo
+En Kalk, incumplir un mínimo siempre reprueba, salvo que se pueda rendir el
+global. La consecuencia dice con qué nota:
+- "final_equals_average": la nota final es el promedio de esa categoría.
+- "cap_final_grade": la nota final es la calculada, pero no supera el valor del
+  campo "cap_final_grade", que es obligatorio en este caso.
+- "requires_global": tiene que rendir el examen global.
+- "fail_course": reprueba con nota 0.
+
+Cómo elegir, con aprobación en 55:
+- "Si certámenes promedia menos de 45, la nota final será ese promedio":
+  minimum_average 45, on_minimum_not_met "final_equals_average".
+- "Quien no cumpla reprueba con 54", o "reprueba" sin decir la nota:
+  "cap_final_grade", con cap_final_grade en 54, un punto bajo la aprobación.
+- "Debe promediar 50 o rendir el global": "requires_global".
+- "Reprueba con nota mínima" o "con 0": "fail_course".
+Si no hay mínimo, deja su valor en null y su consecuencia en
+"final_equals_average": sin mínimo no tiene efecto.
+
+EXAMEN GLOBAL
+Es el que rinde sólo quien no aprobó con sus notas del semestre: global,
+recuperativo, de repetición. Un examen que rinden todos NO va aquí: es una
+categoría más, con su peso.
 - "policy":
-  * "none"            — no hay examen global / final.
-  * "weighted"        — nota_final = semestral * X + global * Y.
-  * "replaces_worst"  — el global reemplaza la peor nota de una categoría.
-- "min_grade" es la nota semestral mínima para tener derecho a rendirlo.
-- "only_if_category_below" es para recuperativos reservados a quien le fue mal,
-  por ejemplo "sólo quienes promedien bajo 60 en informes".
-- "cap_if_passed" / "cap_if_failed" son topes que impone el propio examen,
-  por ejemplo "aprobar el recuperativo topa el ramo en 55, reprobarlo en 54".
+  * "none": no hay.
+  * "weighted": nota final = semestre * semester_weight + global * global_weight.
+    Van en fracciones que suman 1: 0.7 y 0.3.
+  * "replaces_worst": reemplaza la peor nota de la categoría que indique
+    "replaces_in_category".
+- "min_grade": nota del semestre necesaria para tener derecho a rendirlo.
+- "only_if_category_below": sólo pueden rendirlo quienes promedien menos de
+  "below_average" en esa categoría.
+- "cap_if_passed" y "cap_if_failed": nota máxima del ramo al aprobar o reprobar
+  ese examen. "Quien apruebe el recuperativo queda con 55" es cap_if_passed 55.
+- Si hay eximición ("quien tenga 70 o más no rinde el examen"), el examen es una
+  categoría normal y la eximición va en "notes".
 
-Asistencia y prerrequisitos
-- "attendance.required_percent" es la asistencia mínima que exige el programa.
-  Usa "fails_course" cuando no cumplirla reprueba sin importar las notas, y
-  "warn_only" cuando el programa sólo la menciona.
-- "requires_categories" lista categorías que hay que completar antes de rendir
-  ésta, por ejemplo "sólo puedes rendir el certamen tras los 4 controles y las
-  4 tareas". No cambia ninguna nota — Kalk sólo avisa.
+OTROS DATOS
+- "credits": créditos del ramo (SCT, ECTS o los que use la universidad), en entero.
+- "required_percent": asistencia mínima. "if_not_met" es "fails_course" si no
+  cumplirla reprueba, y "warn_only" si sólo se menciona.
+- "requires_categories": categorías que hay que completar antes de rendir ésta.
+  No cambia ninguna nota: Kalk sólo lo muestra.
 
-Cuando el programa no calza
-- Si una regla no se puede expresar con estos campos, elige la opción más
-  cercana que no sea más optimista que la regla real, y deja el resto en null.
-  Nunca inventes nombres de campos: todo lo que esté fuera de este esquema se
-  descarta.
+LO QUE NO CABE
+Si una regla no se puede expresar, usa la opción más cercana que no sea más
+optimista que la regla real, y explícala en "notes" en una frase. Van ahí las
+décimas, las eximiciones, las evaluaciones recuperativas y todo lo que hayas
+supuesto. Si no hay nada que avisar, "notes" es [].
 
-Ejemplo 1 — un ramo simple, con la mayoría de las reglas sin usar:
-{"schema_version":1,"name":"Calculo 1","passing_grade":55,"credits":5,"attendance":{"required_percent":null,"if_not_met":"warn_only"},"global_exam":{"policy":"weighted","semester_weight":0.7,"global_weight":0.3,"min_grade":null,"only_if_category_below":null,"cap_if_passed":null,"cap_if_failed":null},"categories":[{"name":"Controles","weight":60,"drop_lowest":1,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"C1","grade":null,"weight":null},{"name":"C2","grade":null,"weight":null},{"name":"C3","grade":null,"weight":null}]},{"name":"Laboratorios","weight":40,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"Lab 1","grade":null,"weight":null},{"name":"Lab 2","grade":null,"weight":null},{"name":"Lab 3","grade":null,"weight":null}]}]}
+ANTES DE RESPONDER, REVISA
+1. Los pesos de las categorías suman 100.
+2. Donde "weighted_evaluations" es true, los pesos de sus evaluaciones suman 100.
+3. Cada mínimo tiene la consecuencia que dice el programa, y toda consecuencia
+   "cap_final_grade" tiene su valor.
+4. Toda nota, mínimo y tope está en escala 0-100.
+5. Lo que supusiste o no cupo está en "notes".
 
-Ejemplo 2 — un ramo que sí usa las reglas difíciles.  Fíjate en que cada regla
-viaja junto a su acción, y que "cap_final_grade" sólo tiene sentido al lado de
-una acción que lo nombre:
-{"schema_version":1,"name":"Laboratorio de Comunicaciones","passing_grade":55,"credits":3,"attendance":{"required_percent":85,"if_not_met":"fails_course"},"global_exam":{"policy":"weighted","semester_weight":0.7,"global_weight":0.3,"min_grade":40,"only_if_category_below":{"category":"Informes","below_average":60},"cap_if_passed":55,"cap_if_failed":54},"categories":[{"name":"Informes","weight":60,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":40,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"requires_global","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":true,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"Informe 1","grade":72,"weight":20},{"name":"Informe 2","grade":null,"weight":40},{"name":"Informe 3","grade":null,"weight":40}]},{"name":"Controles","weight":40,"drop_lowest":0,"minimum_average":51,"minimum_per_evaluation":null,"minimum_one_eval":60,"on_minimum_not_met":"cap_final_grade","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"fail_course","cap_final_grade":54,"requires_categories":["Informes"],"weighted_evaluations":false,"averaging_method":"geometric","round_before_weighting":true,"evaluations":[{"name":"Q1","grade":48,"weight":null},{"name":"Q2","grade":null,"weight":null}]}]}
+EJEMPLO 1. "Tres certámenes (70%) y controles (30%), eliminando el peor. Quien no apruebe puede rendir un global que vale 30%."
+{"schema_version":1,"name":"Cálculo 1","passing_grade":55,"credits":5,"attendance":{"required_percent":null,"if_not_met":"warn_only"},"global_exam":{"policy":"weighted","semester_weight":0.7,"global_weight":0.3,"replaces_in_category":null,"min_grade":null,"only_if_category_below":null,"cap_if_passed":null,"cap_if_failed":null},"categories":[{"name":"Certámenes","weight":70,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"C1","grade":null,"weight":null},{"name":"C2","grade":null,"weight":null},{"name":"C3","grade":null,"weight":null}]},{"name":"Controles","weight":30,"drop_lowest":1,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[]}],"notes":["El programa no dice cuántos controles hay: agrégalos en Kalk."]}
+
+EJEMPLO 2. Un ramo con las reglas difíciles. Cada mínimo viaja con su consecuencia.
+{"schema_version":1,"name":"Laboratorio de Comunicaciones","passing_grade":55,"credits":3,"attendance":{"required_percent":85,"if_not_met":"fails_course"},"global_exam":{"policy":"weighted","semester_weight":0.7,"global_weight":0.3,"replaces_in_category":null,"min_grade":40,"only_if_category_below":{"category":"Informes","below_average":60},"cap_if_passed":55,"cap_if_failed":54},"categories":[{"name":"Informes","weight":60,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":40,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"requires_global","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":true,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"Informe 1","grade":72,"weight":20},{"name":"Informe 2","grade":null,"weight":40},{"name":"Informe 3","grade":null,"weight":40}]},{"name":"Controles","weight":40,"drop_lowest":0,"minimum_average":51,"minimum_per_evaluation":null,"minimum_one_eval":60,"on_minimum_not_met":"cap_final_grade","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"fail_course","cap_final_grade":54,"requires_categories":["Informes"],"weighted_evaluations":false,"averaging_method":"geometric","round_before_weighting":true,"evaluations":[{"name":"Q1","grade":48,"weight":null},{"name":"Q2","grade":null,"weight":null}]}],"notes":["Las décimas por participación no se pueden representar en Kalk."]}
+
+EJEMPLO 3. Escala 1-7: "Pruebas 60% (P1 25%, P2 35%), taller 40%. Se aprueba con 4,0. Quien promedie menos de 3,5 en pruebas reprueba. El recuperativo reemplaza la peor prueba."
+{"schema_version":1,"name":"Física General","passing_grade":50,"credits":null,"attendance":{"required_percent":null,"if_not_met":"warn_only"},"global_exam":{"policy":"replaces_worst","semester_weight":null,"global_weight":null,"replaces_in_category":"Pruebas","min_grade":null,"only_if_category_below":null,"cap_if_passed":null,"cap_if_failed":null},"categories":[{"name":"Pruebas","weight":60,"drop_lowest":0,"minimum_average":41.67,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"cap_final_grade","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":49,"requires_categories":[],"weighted_evaluations":true,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"P1","grade":null,"weight":41.67},{"name":"P2","grade":null,"weight":58.33}]},{"name":"Taller","weight":40,"drop_lowest":0,"minimum_average":null,"minimum_per_evaluation":null,"minimum_one_eval":null,"on_minimum_not_met":"final_equals_average","on_min_per_eval_not_met":"final_equals_average","on_min_one_eval_not_met":"final_equals_average","cap_final_grade":null,"requires_categories":[],"weighted_evaluations":false,"averaging_method":"arithmetic","round_before_weighting":false,"evaluations":[{"name":"Taller","grade":null,"weight":null}]}],"notes":["Notas convertidas de la escala 1-7: el 4,0 equivale a 50.","Supuse que el taller tiene una sola nota."]}
 "#,
 
     // Semesters
@@ -465,6 +488,15 @@ una acción que lo nombre:
     help_jump_category: "Categoría anterior / siguiente",
     eval_minimum: "cada una mín.",
     list_start: "inicio",
+    in_the_rest: "en el resto",
+    in_the_undefined: "en lo que falta definir",
+    in_each_open_and_global: "en cada pendiente y el global",
+    not_needed: "no la necesitas",
+    with_grade: "Con",
+    minimum: "mín.",
+    import_notes: "Avisos de la IA",
+    global_only_below: "Sólo para quien promedie bajo",
+    global_caps: "Nota máxima con el global",
     metric_goal: "Meta",
     path_secured: "Apruebas incluso con ceros",
     effort_on_track: "En camino",

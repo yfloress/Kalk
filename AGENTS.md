@@ -33,16 +33,24 @@ This repo follows a clean modular architecture with strict separation of concern
 - **The displayed grade is the floor, not an estimate** — ungraded evaluations
   count as zero. `Course::best_case_grade()` is the matching ceiling; never add
   a "worst case" metric, it is the number already on screen.
+- **An unmet minimum always fails the course**, by a point when the average would
+  have passed. While grades still to come could meet it (`still_open`) it blocks
+  passing but does not touch the grade shown.
 - **Ceilings are applied in one place.** `Course::apply_ceilings` lowers the
   grade for `CapFinalGrade` rules, global-exam caps and attendance shortfalls,
   wrapping `compute_grade` so every path through it is covered.
-- **`needed_grade_for_evaluation` must never promise a rescue a ceiling
-  forbids.** It wraps the solver and downgrades an achievable answer to
-  `Failure` when even full marks could not pass.
-- **The UI asks `needed_grade_ahead` / `needed_across_open`, not the
-  single-evaluation solver.** With other evaluations still open, solving for one
-  while the rest count as zero asks for 200+; the spread answer is the even
-  grade needed on everything left.
+- **The import prompt and `ImportSchema` must say the same.** A new rule needs its
+  field in the schema, in `share.rs`, in both prompts (shape and explanation) and
+  in the preview; tests compare the prompts with the schema.
+- **There is one solver for "what do I need": `model/plan.rs`.** It tries grades
+  against `Course::passes()`, the same verdict shown on screen, and never does
+  algebra on the rules. Never add a second way to compute a needed grade: a new
+  rule in `compute_grade` is all it takes for recommendations to follow it.
+- **A plan holds one grade per pending item**, equal unless a rule asks some
+  category for more. `model/plan_tests.rs` checks plans on thousands of random
+  courses; teach its `Dice` every new rule.
+- **`ui/answer.rs` puts the answer into words** for every screen, and the grade
+  form shows it for the grade being typed (`app/preview.rs`).
 - **Nothing is saved during a simulation.** `persist` is a no-op while
   `App.simulation` is set; anything that reads saved data (export) must use
   `real_semesters()`, and actions whose result would be lost refuse to run.
@@ -65,8 +73,8 @@ This repo follows a clean modular architecture with strict separation of concern
 - **The course panel is one list of rows.** `app/cursor.rs` owns the cursor:
   `focus` says whether it is on a category or an evaluation. Code that adds or
   removes rows ends with `settle_cursor()`.
-- **`Course::path_to_pass()` answers "what do I need".** The summary block
-  renders it; `outcome()` stays the verdict on the grade as it is today.
+- **`Course::path_to_pass()` answers "what do I need"**, plan included;
+  `outcome()` stays the verdict on the grade as it is today.
 - **A number that cannot be read is rejected, never defaulted.** Forms read
   through `read_percent` / `read_count` (`app/numbers.rs`), which keep the form
   open on the field at fault.
@@ -159,6 +167,9 @@ Do not add dependencies without discussing with the user first.
 - When debugging, address the root cause — do not patch symptoms.
 
 ## Extra
+- The README GIFs are recorded, never edited: after a visible UI change, build
+  the release binary and run `assets/demo/record.sh`. The demo itself is
+  `assets/demo/demo.tape`, with made-up courses next to it.
 - NEVER use emojis in code or commit messages.
 - Persistence uses atomic writes (write to `.tmp`, then `rename`) to prevent data corruption.
 - The `TerminalGuard` RAII pattern in `main.rs` ensures terminal restoration even on panic — do not bypass it.

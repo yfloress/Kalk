@@ -29,6 +29,7 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
+use super::answer::{Answer, needed_on_the_rest, path_color};
 use super::big_number::{BIG_ROWS, big_number};
 use super::helpers::{fmt_grade, format_weight_validation, truncate};
 use super::owl::{Mood, OWL_WIDTH, draw_owl};
@@ -129,70 +130,6 @@ pub(super) fn draw_course_summary(
 // The answer
 // =============================================================================
 
-/// The headline, split around its number so the number can be drawn big.
-struct Answer {
-    number: Option<f64>,
-    before: String,
-    after: String,
-}
-
-impl Answer {
-    fn new(course: &Course, path: &PathToPass, m: &Messages) -> Self {
-        let text = |before: &str| Self {
-            number: None,
-            before: before.to_string(),
-            after: String::new(),
-        };
-        match path {
-            PathToPass::NoEvaluations => text(m.no_grades_yet),
-            PathToPass::Secured if course.next_ungraded().is_some() => text(m.path_secured),
-            PathToPass::Secured => text(m.passed),
-            PathToPass::Reachable { grade, open, .. } => Self {
-                number: Some(grade.ceil()),
-                before: m.need.to_string(),
-                after: needed_scope(course, *open, m),
-            },
-            PathToPass::GlobalExam { grade: Some(grade) } => Self {
-                number: Some(grade.ceil()),
-                before: m.global_needed.to_string(),
-                after: String::new(),
-            },
-            PathToPass::GlobalExam { grade: None } => text(m.need_grade_global_only),
-            PathToPass::OutOfReach => text(m.cannot_pass),
-        }
-    }
-
-    /// Everything on one line, number included.
-    fn sentence(&self) -> String {
-        let number = self.number.map(|n| format!("{n:.0}")).unwrap_or_default();
-        self.words([&self.before, &number, &self.after])
-    }
-
-    /// The words alone, for when the number is drawn next to them.
-    fn caption(&self) -> String {
-        self.words([&self.before, "", &self.after])
-    }
-
-    fn words(&self, parts: [&str; 3]) -> String {
-        parts
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-}
-
-/// Which evaluations the needed grade is about: "in C3" when a single one is
-/// left, "in each pending one" otherwise.
-pub(super) fn needed_scope(course: &Course, open: usize, m: &Messages) -> String {
-    course
-        .next_ungraded()
-        .filter(|_| open == 1)
-        .and_then(|(ci, ei)| course.categories.get(ci)?.evaluations.get(ei))
-        .map(|evaluation| format!("{} {}", m.metric_in, evaluation.name))
-        .unwrap_or_else(|| m.metric_in_each_open.to_string())
-}
-
 /// Draw `number` in big digits at the left of `area` and return what is left
 /// of it for the text.
 pub(super) fn draw_number(
@@ -235,14 +172,21 @@ fn detail_segments(course: &Course, path: &PathToPass, m: &Messages) -> Vec<Span
         ));
     }
 
-    // A single one is already named in the headline.
-    if let PathToPass::Reachable { open, .. } = path
-        && *open > 1
-    {
-        segments.push(Span::styled(
-            format!("{open} {}", m.metric_pending_word),
-            muted,
-        ));
+    if let PathToPass::Reachable { plan, .. } | PathToPass::GlobalExam { plan } = path {
+        if let Some(rest) = needed_on_the_rest(plan) {
+            segments.push(Span::styled(
+                format!("{rest:.0} {}", m.in_the_rest),
+                Style::default().fg(t.text_secondary),
+            ));
+        }
+        // A single one is already named in the headline.
+        let open = plan.needs().len();
+        if open > 1 {
+            segments.push(Span::styled(
+                format!("{open} {}", m.metric_pending_word),
+                muted,
+            ));
+        }
     }
     if course.next_ungraded().is_some() {
         segments.push(Span::styled(
@@ -268,47 +212,32 @@ fn detail_segments(course: &Course, path: &PathToPass, m: &Messages) -> Vec<Span
     segments
 }
 
-/// The rule that decides the grade when there is one, or how hard the needed
-/// grade is to get.
+/// How hard the needed grade is to get; for a course that cannot pass any
+/// more, the rule that decided it.
 fn note(course: &Course, path: &PathToPass, m: &Messages) -> Option<Span<'static>> {
-    let result = course.compute_grade();
-    let capped = result.failed_minimums.first().map(|f| &f.category_name);
-    let limit = result
-        .overridden_by
-        .as_ref()
-        .or(capped.filter(|_| *path == PathToPass::OutOfReach));
-    if let Some(category) = limit {
-        return Some(Span::styled(
-            format!("{} {category}", m.grade_capped_by),
-            Style::default().fg(theme().status_override),
-        ));
-    }
-    let PathToPass::Reachable { effort, .. } = path else {
-        return None;
-    };
-    let label = match effort {
-        Effort::OnTrack => m.effort_on_track,
-        Effort::Demanding => m.effort_demanding,
-        Effort::Steep => m.effort_steep,
-    };
-    Some(Span::styled(
-        label,
-        Style::default().fg(theme().text_secondary),
-    ))
-}
-
-pub(super) fn path_color(path: &PathToPass) -> Color {
     let t = theme();
     match path {
-        PathToPass::NoEvaluations => t.text_muted,
-        PathToPass::Secured => t.status_pass,
-        PathToPass::Reachable { effort, .. } => match effort {
-            Effort::OnTrack => t.status_info,
-            Effort::Demanding => t.status_warn,
-            Effort::Steep => t.status_override,
-        },
-        PathToPass::GlobalExam { .. } => t.status_override,
-        PathToPass::OutOfReach => t.status_fail,
+        PathToPass::Reachable { effort, .. } => {
+            let label = match effort {
+                Effort::OnTrack => m.effort_on_track,
+                Effort::Demanding => m.effort_demanding,
+                Effort::Steep => m.effort_steep,
+            };
+            Some(Span::styled(label, Style::default().fg(t.text_secondary)))
+        }
+        PathToPass::OutOfReach => {
+            let result = course.compute_grade();
+            let category = result.overridden_by.or(result
+                .failed_minimums
+                .into_iter()
+                .next()
+                .map(|f| f.category_name))?;
+            Some(Span::styled(
+                format!("{} {category}", m.grade_capped_by),
+                Style::default().fg(t.status_override),
+            ))
+        }
+        PathToPass::NoEvaluations | PathToPass::Secured | PathToPass::GlobalExam { .. } => None,
     }
 }
 

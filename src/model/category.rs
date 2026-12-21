@@ -152,6 +152,20 @@ pub struct CategoryRules {
 }
 
 impl CategoryRules {
+    /// Lift every minimum whose only consequence is sitting the global exam.
+    pub(super) fn waive_required_global(&mut self) {
+        let required = MinimumNotMetAction::RequiresGlobal;
+        if self.on_minimum_not_met == required {
+            self.minimum_average = None;
+        }
+        if self.on_min_per_eval_not_met == required {
+            self.minimum_per_evaluation = None;
+        }
+        if self.on_min_one_eval_not_met == required {
+            self.minimum_one_eval = None;
+        }
+    }
+
     /// Returns true if all rules are at their defaults (no special behavior).
     pub fn is_default(&self) -> bool {
         self.minimum_average.is_none()
@@ -278,85 +292,6 @@ impl Category {
         }
     }
 
-    /// Grades of every evaluation EXCEPT `eval_idx`, after dropping the lowest
-    /// `drop_lowest` of *those others*, paired with the effective evaluation
-    /// count that INCLUDES a slot for `eval_idx` itself.
-    ///
-    /// Used by the needed-grade solvers, which assume the evaluation being
-    /// solved for will survive `drop_lowest` — a grade high enough to pass is
-    /// not the one discarded — so the dropped grades come from the other
-    /// evaluations. The caller reconstructs the average as
-    /// `(sum(returned) + X) / count`. Ungraded evaluations count as 0.
-    pub(crate) fn effective_grades_excluding(&self, eval_idx: usize) -> (Vec<f64>, usize) {
-        let mut others: Vec<f64> = self
-            .evaluations
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != eval_idx)
-            .map(|(_, e)| e.grade.unwrap_or(0.0))
-            .collect();
-
-        // Drop the lowest `drop_lowest` of the OTHER evaluations (incompatible
-        // with weighted evaluations). Mirror `effective_grades`: only drop when
-        // fewer than the total evaluation count would be dropped.
-        if !self.rules.weighted_evaluations
-            && self.rules.drop_lowest > 0
-            && self.rules.drop_lowest < self.evaluations.len()
-        {
-            let n = self.rules.drop_lowest.min(others.len());
-            others.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            others.drain(0..n);
-        }
-
-        let effective_count = others.len() + 1; // +1 for the target evaluation
-        (others, effective_count)
-    }
-
-    /// Grade needed in evaluation `eval_idx` for this category's own average to
-    /// reach `target`, mirroring the averaging mode (equal-weight or weighted
-    /// evaluations) and `drop_lowest` handling used by [`Self::average_grade`].
-    ///
-    /// Other ungraded evaluations count as 0. Returns `None` when the
-    /// evaluation cannot move the average (zero individual weight, or no
-    /// effective evaluations remain). The result is not clamped — callers
-    /// decide whether a value above [`MAX_GRADE`](super::MAX_GRADE) is
-    /// unreachable.
-    pub(crate) fn needed_in_eval_for_average(&self, eval_idx: usize, target: f64) -> Option<f64> {
-        if self.rules.weighted_evaluations {
-            let eval_w = self.evaluations.get(eval_idx)?.weight.unwrap_or(0.0) / 100.0;
-            if eval_w.abs() < f64::EPSILON {
-                return None;
-            }
-            // Contribution already locked in by every other evaluation.
-            let other: f64 = self
-                .evaluations
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != eval_idx)
-                .map(|(_, e)| e.grade.unwrap_or(0.0) * (e.weight.unwrap_or(0.0) / 100.0))
-                .sum();
-            Some((target - other) / eval_w)
-        } else {
-            let (other_grades, effective_count) = self.effective_grades_excluding(eval_idx);
-            if effective_count == 0 {
-                return None;
-            }
-            // avg = (sum(others) + X) / count  >=  target
-            let other_sum: f64 = other_grades.iter().sum();
-            Some(target * effective_count as f64 - other_sum)
-        }
-    }
-
-    /// Whether some evaluation *other than* `eval_idx` already has a graded
-    /// value at or above `min`. Used to tell whether a `minimum_one_eval`
-    /// requirement is already satisfied without this evaluation's help.
-    pub(crate) fn other_eval_meets(&self, eval_idx: usize, min: f64) -> bool {
-        self.evaluations
-            .iter()
-            .enumerate()
-            .any(|(i, e)| i != eval_idx && matches!(e.grade, Some(g) if g >= min))
-    }
-
     /// Calculate the average grade of all evaluations in this category,
     /// respecting rules (drop_lowest, averaging_method, round_before_weighting,
     /// weighted_evaluations).
@@ -423,6 +358,18 @@ impl Category {
         } else {
             Some(avg)
         }
+    }
+
+    /// Whether full marks on every ungraded evaluation would bring the average
+    /// to `target`. False once everything is graded and it did not.
+    pub(crate) fn could_average(&self, target: f64) -> bool {
+        let mut ideal = self.clone();
+        for evaluation in &mut ideal.evaluations {
+            evaluation.grade.get_or_insert(super::MAX_GRADE);
+        }
+        ideal
+            .average_grade()
+            .is_some_and(|average| average >= target)
     }
 
     /// Calculate this category's weighted contribution to the final grade.

@@ -22,10 +22,7 @@
 //! needed global grade, resolving the target category, and simulating grade
 //! replacement. Extracted from `model/mod.rs` to keep file sizes manageable.
 
-use super::{
-    AveragingMethod, Course, GlobalExamPolicy, MAX_GRADE, MIN_GRADE, MinimumNotMetAction,
-    NeededGrade,
-};
+use super::{Course, GlobalExamPolicy, MAX_GRADE, MIN_GRADE, MinimumNotMetAction};
 
 impl Course {
     // =========================================================================
@@ -49,27 +46,8 @@ impl Course {
                 Some(final_grade)
             }
             GlobalExamPolicy::ReplacesWorstGrade => {
-                // Find the target category (explicit or auto-detected)
-                let target_idx = self.resolve_global_target_category()?;
-                let target_cat = self.categories.get(target_idx)?;
-
-                // Find the worst graded evaluation in the target category
-                let worst_idx = target_cat
-                    .evaluations
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| e.grade.is_some())
-                    .min_by(|(_, a), (_, b)| {
-                        a.grade
-                            .unwrap()
-                            .partial_cmp(&b.grade.unwrap())
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    })
-                    .map(|(i, _)| i)?;
-
-                // Simulate replacing the worst grade with the global grade
-                // and recalculate the course grade from scratch
-                self.recalculate_with_replaced_grade(target_idx, worst_idx, global_grade)
+                let replaced = self.with_worst_replaced()?;
+                Some(replaced.compute_grade().grade)
             }
         }
     }
@@ -129,35 +107,39 @@ impl Course {
     }
 
     // =========================================================================
-    // Global Exam — Grade Replacement Simulation
+    // Global Exam — Grade Replacement
     // =========================================================================
 
-    /// Recalculate the course grade with one evaluation replaced.
-    ///
-    /// Creates a temporary copy of the category with the specified evaluation's
-    /// grade replaced, then recomputes the weighted sum across all categories.
-    fn recalculate_with_replaced_grade(
-        &self,
-        cat_idx: usize,
-        eval_idx: usize,
-        new_grade: f64,
-    ) -> Option<f64> {
-        let mut total = 0.0;
-
-        for (ci, cat) in self.categories.iter().enumerate() {
-            if ci == cat_idx {
-                // Build a temporary category with the replaced grade
-                let mut temp_cat = cat.clone();
-                if let Some(eval) = temp_cat.evaluations.get_mut(eval_idx) {
-                    eval.grade = Some(new_grade.clamp(MIN_GRADE, MAX_GRADE));
-                }
-                total += temp_cat.weighted_contribution().unwrap_or(0.0);
-            } else {
-                total += cat.weighted_contribution().unwrap_or(0.0);
-            }
+    /// The course once the global exam has taken the place of the worst grade
+    /// in its target category. Every rule applies to it again, so a minimum
+    /// that grade was breaking can be met. `None` unless the policy replaces
+    /// and the exam was taken.
+    pub(super) fn with_worst_replaced(&self) -> Option<Course> {
+        if self.global_policy != GlobalExamPolicy::ReplacesWorstGrade {
+            return None;
         }
-
-        Some(total)
+        let exam = self.global_exam_grade?;
+        let target = self.resolve_global_target_category()?;
+        let mut course = self.clone();
+        course.global_policy = GlobalExamPolicy::None;
+        course.global_exam_grade = None;
+        // The exam has been sat: what it was required for is settled.
+        for category in &mut course.categories {
+            category.rules.waive_required_global();
+        }
+        let worst = course
+            .categories
+            .get_mut(target)?
+            .evaluations
+            .iter_mut()
+            .filter(|evaluation| evaluation.grade.is_some())
+            .min_by(|a, b| {
+                a.grade
+                    .partial_cmp(&b.grade)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })?;
+        worst.grade = Some(exam.clamp(MIN_GRADE, MAX_GRADE));
+        Some(course)
     }
 
     // =========================================================================
@@ -183,149 +165,17 @@ impl Course {
             return false;
         }
 
-        true
-    }
-
-    // =========================================================================
-    // Global Exam — Needed Grade Calculation
-    // =========================================================================
-
-    /// Calculate the grade needed in the global exam to pass the course.
-    pub fn needed_global_grade(&self) -> NeededGrade {
-        if self.global_policy == GlobalExamPolicy::None {
-            return NeededGrade::info();
-        }
-
-        let semester_grade = self.compute_grade().grade;
-
-        // If already took the global, report result
-        if let Some(global_grade) = self.global_exam_grade {
-            let after = self.compute_grade().grade_after_global.unwrap_or(0.0);
-            return if self.is_passing_grade(after) {
-                NeededGrade::success(global_grade)
-            } else {
-                NeededGrade::failure(Some(global_grade))
-            };
-        }
-
-        // Check eligibility
-        if !self.is_eligible_for_global() {
-            return NeededGrade::failure(None);
-        }
-
-        match &self.global_policy {
-            GlobalExamPolicy::None => NeededGrade::info(),
-            GlobalExamPolicy::Weighted {
-                semester_weight,
-                global_weight,
-            } => {
-                if global_weight.abs() < f64::EPSILON {
-                    return NeededGrade::failure(None);
-                }
-                // semester_grade * sw + X * gw >= passing - 0.5
-                let effective_passing = self.passing_grade - 0.5;
-                let needed = (effective_passing - semester_grade * semester_weight) / global_weight;
-
-                if !needed.is_finite() {
-                    NeededGrade::failure(None)
-                } else if needed <= 0.0 {
-                    NeededGrade::success(0.0)
-                } else if needed > MAX_GRADE {
-                    NeededGrade::failure(Some(needed))
-                } else {
-                    NeededGrade::warning(needed)
-                }
-            }
-            GlobalExamPolicy::ReplacesWorstGrade => self.needed_global_replaces_worst(),
-        }
-    }
-
-    /// Calculate needed global grade for the `ReplacesWorstGrade` policy.
-    ///
-    /// Solves algebraically for the grade X that, when replacing the worst
-    /// evaluation in the target category, produces a passing course grade.
-    fn needed_global_replaces_worst(&self) -> NeededGrade {
-        let target_idx = match self.resolve_global_target_category() {
-            Some(idx) => idx,
-            None => return NeededGrade::failure(None),
-        };
-        let target_cat = match self.categories.get(target_idx) {
-            Some(cat) => cat,
-            None => return NeededGrade::failure(None),
-        };
-
-        // Find the worst graded evaluation
-        let worst_idx = match target_cat
-            .evaluations
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.grade.is_some())
-            .min_by(|(_, a), (_, b)| {
-                a.grade
-                    .unwrap()
-                    .partial_cmp(&b.grade.unwrap())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .map(|(i, _)| i)
+        // Some are reserved for whoever did badly in a category.
+        if let Some(threshold) = &elig.only_if_category_below
+            && let Some(average) = self
+                .categories
+                .get(threshold.category_idx)
+                .and_then(|category| category.average_grade())
+            && average >= threshold.average
         {
-            Some(i) => i,
-            None => return NeededGrade::failure(None),
-        };
-
-        // For arithmetic mean: solve algebraically
-        // The target category has effective_count evals after drop_lowest.
-        // Replacing worst with X changes the category average, which changes
-        // the weighted course grade.
-        if target_cat.rules.averaging_method == AveragingMethod::Geometric {
-            return NeededGrade::info();
+            return false;
         }
 
-        let grades = target_cat.effective_grades();
-        if grades.is_empty() {
-            return NeededGrade::info();
-        }
-
-        let effective_count = grades.len();
-        let worst_grade = target_cat.evaluations[worst_idx].grade.unwrap_or(0.0);
-
-        // Sum of all other categories' contributions (unchanged)
-        let mut other_contribution = 0.0;
-        for (ci, cat) in self.categories.iter().enumerate() {
-            if ci != target_idx {
-                other_contribution += cat.weighted_contribution().unwrap_or(0.0);
-            }
-        }
-
-        // In the target category, replacing worst with X:
-        // new_avg = (sum_of_grades - worst + X) / effective_count
-        // new_contribution = new_avg * weight / 100
-        // total = other_contribution + new_contribution >= passing - 0.5
-        let sum_of_grades: f64 = grades.iter().sum();
-        let cat_weight = target_cat.weight;
-        let effective_passing = self.passing_grade - 0.5;
-
-        // other_contribution + ((sum - worst + X) / count) * weight/100 >= eff_passing
-        // ((sum - worst + X) / count) * weight/100 >= eff_passing - other_contribution
-        // (sum - worst + X) / count >= (eff_passing - other_contribution) * 100 / weight
-        // sum - worst + X >= count * (eff_passing - other_contribution) * 100 / weight
-        // X >= count * (eff_passing - other_contribution) * 100 / weight - sum + worst
-        if cat_weight.abs() < f64::EPSILON {
-            return NeededGrade::failure(None);
-        }
-
-        let needed = effective_count as f64 * (effective_passing - other_contribution) * 100.0
-            / cat_weight
-            - sum_of_grades
-            + worst_grade;
-
-        if !needed.is_finite() {
-            NeededGrade::failure(None)
-        } else if needed <= 0.0 {
-            NeededGrade::success(0.0)
-        } else if needed > MAX_GRADE {
-            NeededGrade::failure(Some(needed))
-        } else {
-            NeededGrade::warning(needed)
-        }
+        true
     }
 }

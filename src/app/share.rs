@@ -62,6 +62,7 @@ pub fn to_schema(course: &Course) -> ImportSchema {
                 policy: name.to_string(),
                 semester_weight,
                 global_weight,
+                replaces_in_category: course.global_target_category.and_then(category_name),
                 min_grade: course.global_eligibility.min_grade,
                 only_if_category_below: course
                     .global_eligibility
@@ -130,6 +131,7 @@ pub fn to_schema(course: &Course) -> ImportSchema {
         attendance,
         global_exam,
         categories,
+        notes: Vec::new(),
     }
 }
 

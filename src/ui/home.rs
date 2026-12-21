@@ -27,7 +27,7 @@ use ratatui::{
 };
 
 use crate::app::App;
-use crate::model::cumulative_average;
+use crate::model::{Course, cumulative_average};
 
 use super::dashboard::draw_dashboard;
 use super::empty_state::draw_empty_state;
@@ -92,7 +92,9 @@ fn draw_semester_list(frame: &mut Frame, app: &App, motion: &Motion, area: Rect)
             let average = cumulative_average(std::slice::from_ref(semester));
             WheelItem {
                 name: semester.name.clone(),
-                value: average.map_or("\u{2013}".to_string(), |a| format!("{a:.0}")),
+                value: average.map_or("\u{2013}".to_string(), |average| {
+                    format!("{:.0}", Course::round_grade(average))
+                }),
                 detail: format!("\u{b7} {count} {noun}"),
                 color: t.status_info,
             }

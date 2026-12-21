@@ -233,7 +233,7 @@ cargo run --release
 ```
 
 Presiona `?` dentro de cualquier popup de edición para ver la ayuda contextual,
-o consulta el [README](../README_ES.md) para la referencia completa de atajos.
+o consulta el [README](../README.md) para los atajos principales. Con `?` los ves todos.
 
 ---
 
