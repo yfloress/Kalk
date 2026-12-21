@@ -23,7 +23,8 @@
 
 use super::needed::without_noise;
 use super::{
-    Course, CourseOutcome, GlobalExamPolicy, MAX_GRADE, MIN_GRADE, NeededGrade, NeededGradeStatus,
+    Category, CategoryRules, Course, CourseOutcome, Evaluation, GlobalExamPolicy, MAX_GRADE,
+    MIN_GRADE, NeededGrade, NeededGradeStatus,
 };
 
 /// How much the grade still needed asks for, next to what passing takes.
@@ -71,7 +72,7 @@ impl Course {
         // Recomputed on a filled-in copy so every category rule (drop lowest,
         // minimums, global policy) applies to the best case exactly as it
         // does to the current standing.
-        let mut ideal = self.clone();
+        let mut ideal = self.with_everything_open();
         for category in &mut ideal.categories {
             for evaluation in &mut category.evaluations {
                 if evaluation.grade.is_none() {
@@ -84,6 +85,35 @@ impl Course {
         }
 
         ideal.final_grade()
+    }
+
+    /// The course with one ungraded evaluation standing in for each part not
+    /// set up yet: categories without evaluations, and weight no category has
+    /// claimed. Left out they would count as lost, and a course still being
+    /// typed in would be declared failed.
+    ///
+    /// Stand-ins only fill empty categories or come last, so indices into the
+    /// real course stay valid.
+    fn with_everything_open(&self) -> Course {
+        let stand_in = || Evaluation::new(String::new());
+        let mut course = self.clone();
+        for category in &mut course.categories {
+            if category.evaluations.is_empty() && category.weight > 0.0 {
+                let mut evaluation = stand_in();
+                evaluation.weight = category.rules.weighted_evaluations.then_some(100.0);
+                category.evaluations.push(evaluation);
+            }
+        }
+        let unclaimed = self.remaining_weight();
+        if unclaimed > 0.01 {
+            course.categories.push(Category::with_rules(
+                String::new(),
+                unclaimed,
+                vec![stand_in()],
+                CategoryRules::default(),
+            ));
+        }
+        course
     }
 
     /// True when even full marks on everything left cannot reach the passing
@@ -236,7 +266,10 @@ impl Course {
             return self.needed_grade_for_evaluation(category_idx, eval_idx, false);
         }
 
-        if self.open_evaluations(Some((category_idx, eval_idx))).len() <= 1 {
+        let open = self
+            .with_everything_open()
+            .open_evaluations(Some((category_idx, eval_idx)));
+        if open.len() <= 1 {
             return self.needed_grade_for_evaluation(category_idx, eval_idx, ignore_current_grade);
         }
         self.needed_across_open(Some((category_idx, eval_idx)))
@@ -245,11 +278,12 @@ impl Course {
     /// The even grade needed on every ungraded evaluation (plus `target`, if
     /// given) to pass without the global exam.
     pub fn needed_across_open(&self, target: Option<(usize, usize)>) -> NeededGrade {
-        let open = self.open_evaluations(target);
+        let course = self.with_everything_open();
+        let open = course.open_evaluations(target);
         if open.is_empty() {
             return NeededGrade::info();
         }
-        let passes_at = |grade: f64| self.passes_with_open_at(&open, grade);
+        let passes_at = |grade: f64| course.passes_with_open_at(&open, grade);
 
         if passes_at(MIN_GRADE) {
             return NeededGrade::success(0.0).spread_over(open.len());

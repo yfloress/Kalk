@@ -3936,3 +3936,34 @@ fn test_needed_grade_on_a_whole_number_does_not_ask_for_one_more() {
     let needed = two.needed_across_open(None).value.unwrap();
     assert!((needed - 66.75).abs() < 0.001, "{needed}");
 }
+
+#[test]
+fn test_a_course_still_being_set_up_is_not_declared_lost() {
+    // 30% graded low, and 70% in a category without evaluations yet.
+    let mut course = course_with_evaluations("New", &[Some(20.0)]);
+    course.categories[0].weight = 30.0;
+    course
+        .categories
+        .push(Category::new("Projects".to_string(), 70.0));
+    let expect_reachable = |course: &Course| {
+        assert!(!course.is_unrecoverable());
+        assert!((course.best_case_grade().unwrap() - 76.0).abs() < 0.01);
+        match course.path_to_pass() {
+            // (54.5 - 6) / 0.7
+            PathToPass::Reachable { grade, open, .. } => {
+                assert!((grade - 69.2857).abs() < 0.001, "{grade}");
+                assert_eq!(open, 1);
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    expect_reachable(&course);
+
+    // The same with that 70% not claimed by any category.
+    course.categories.pop();
+    expect_reachable(&course);
+
+    // Once everything is set up and graded, a lost course is lost.
+    course.categories[0].weight = 100.0;
+    assert_eq!(course.path_to_pass(), PathToPass::OutOfReach);
+}
