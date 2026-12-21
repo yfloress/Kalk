@@ -49,6 +49,7 @@ mod surfaces;
 pub(crate) mod theme;
 mod transitions;
 mod welcome;
+mod wheel;
 mod wordmark;
 pub(crate) use help_popup::help_max_scroll;
 pub use transitions::{Motion, Transitions};
@@ -62,7 +63,7 @@ use course_summary::path_color;
 use empty_state::draw_empty_state;
 use eval_popups::{draw_bulk_add_popup, draw_evaluation_popup, draw_global_grade_popup};
 use help_popup::draw_help_popup;
-use helpers::{draw_scrollbar, focused_border_style, truncate};
+use helpers::focused_border_style;
 use home::{draw_delete_semester_popup, draw_semester_popup};
 use icons::icons;
 use panels::draw_footer;
@@ -74,13 +75,12 @@ pub(crate) use popups_import::import_preview_max_scroll;
 use popups_import::{draw_import_paste, draw_import_preview, draw_import_prompt};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Margin, Rect},
-    style::{Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState},
+    layout::{Constraint, Layout, Rect},
+    widgets::{Block, Borders},
 };
 use settings_popup::draw_settings_popup;
 use theme::theme;
+use wheel::{WHEEL_CHROME, WheelItem, draw_wheel};
 
 #[cfg(test)]
 mod tests;
@@ -133,7 +133,7 @@ pub fn draw(frame: &mut Frame, app: &App, motion: &Motion) {
     }
 
     let areas = main_areas(app, frame.area());
-    draw_courses_panel(frame, app, areas.courses);
+    draw_courses_panel(frame, app, motion, areas.courses);
     draw_course_panel(frame, app, motion, areas.course);
     draw_footer(frame, app, areas.footer);
 
@@ -185,19 +185,18 @@ fn main_areas(app: &App, area: Rect) -> MainAreas {
     ])
     .split(area);
 
-    // The courses take what their longest row needs, but never so much that
-    // the course itself stops being readable.
+    // The courses take what their longest name needs next to its grade, but
+    // never so much that the course itself stops being readable.
     let title_width = courses_title(app).chars().count() as u16 + 2;
     let longest = app
         .courses()
         .iter()
-        .map(|course| CourseRow::new(course).full_width())
+        .map(|course| course.name.chars().count() + 5)
         .max()
         .unwrap_or(0) as u16;
-    let highlight = icons(app.use_nerd_fonts).highlight.chars().count() as u16;
-    let courses = (longest + highlight + 2)
+    let courses = (longest + WHEEL_CHROME + 2)
         .max(title_width)
-        .clamp(12, 38)
+        .clamp(12, 40)
         .min((area.width * 3 / 10).max(title_width));
 
     let columns =
@@ -230,114 +229,50 @@ fn courses_title(app: &App) -> String {
     format!(" {}{} ({}) ", ic.course, m.courses, app.courses().len())
 }
 
-/// The texts of one row in the courses panel.
-struct CourseRow<'a> {
-    name: &'a str,
-    grade: String,
-    /// Graded evaluations out of all of them; empty without any.
-    progress: String,
-}
-
-impl<'a> CourseRow<'a> {
-    /// Accent bar shown before each course.
-    const ACCENT: &'static str = "\u{258E} ";
-
-    fn new(course: &'a Course) -> Self {
-        let graded: usize = course.categories.iter().map(|c| c.graded_count()).sum();
-        let total: usize = course.categories.iter().map(|c| c.evaluations.len()).sum();
-        Self {
-            name: &course.name,
-            grade: match course.final_grade() {
-                Some(grade) => format!(" {:.0}", Course::round_grade(grade)),
-                None => " -".to_string(),
-            },
-            progress: if total > 0 {
-                format!(" {graded}/{total}")
-            } else {
-                String::new()
-            },
-        }
-    }
-
-    fn full_width(&self) -> usize {
-        [Self::ACCENT, self.name, &self.grade, &self.progress]
-            .iter()
-            .map(|part| part.chars().count())
-            .sum()
-    }
-
-    /// Fit the row in `width`: the progress goes first, then the end of the
-    /// name. The grade always stays.
-    fn fit(mut self, width: usize) -> (String, String, String) {
-        if self.full_width() > width {
-            self.progress.clear();
-        }
-        let excess = self.full_width().saturating_sub(width);
-        let name_width = self.name.chars().count().saturating_sub(excess);
-        (truncate(self.name, name_width), self.grade, self.progress)
-    }
-}
-
-fn draw_courses_panel(frame: &mut Frame, app: &App, area: Rect) {
-    let t = theme();
-    let ic = icons(app.use_nerd_fonts);
+fn draw_courses_panel(frame: &mut Frame, app: &App, motion: &Motion, area: Rect) {
     let is_focused = app.focus == Focus::Courses;
-    let border_style = focused_border_style(is_focused);
-    let row_width = usize::from(area.width)
-        .saturating_sub(2)
-        .saturating_sub(ic.highlight.chars().count());
+    let block = Block::default()
+        .title(courses_title(app))
+        .borders(Borders::ALL)
+        .border_type(theme().border_type)
+        .border_style(focused_border_style(is_focused));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
 
-    let items: Vec<ListItem> = app
-        .courses()
-        .iter()
-        .enumerate()
-        .map(|(idx, c)| {
-            let muted = t.muted_on(app.selected_course == Some(idx));
-            let color = path_color(&c.path_to_pass());
-
-            let (name, grade, progress) = CourseRow::new(c).fit(row_width);
-            let spans = vec![
-                Span::styled(CourseRow::ACCENT, Style::default().fg(color)),
-                Span::styled(name, Style::default().add_modifier(Modifier::BOLD)),
-                Span::styled(grade, Style::default().fg(color)),
-                Span::styled(progress, Style::default().fg(muted)),
-            ];
-            ListItem::new(Line::from(spans))
-        })
-        .collect();
-
-    let title = courses_title(app);
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .title(title)
-                .borders(Borders::ALL)
-                .border_type(t.border_type)
-                .border_style(border_style),
-        )
-        .highlight_style(
-            Style::default()
-                .bg(t.highlight_bg)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol(ic.highlight);
-
-    let mut state = ListState::default();
-    state.select(app.selected_course);
-
-    frame.render_stateful_widget(list, area, &mut state);
-    if app.courses().is_empty() {
-        draw_empty_state(frame, area.inner(Margin::new(1, 1)), &[], &[]);
-    }
-    // The state's offset is known only after rendering; the scrollbar then
-    // marks how far into the course list the window sits.
-    draw_scrollbar(
+    let Some(selected) = app.selected_course else {
+        draw_empty_state(frame, inner, &[], &[]);
+        return;
+    };
+    let items: Vec<WheelItem> = app.courses().iter().map(course_item).collect();
+    let start = app.messages().list_start;
+    draw_wheel(
         frame,
-        area,
-        app.courses().len(),
-        area.height.saturating_sub(2) as usize,
-        state.offset(),
+        &items,
+        selected,
+        motion.turn,
+        is_focused,
+        start,
+        inner,
     );
+}
+
+fn course_item(course: &Course) -> WheelItem {
+    let graded: usize = course.categories.iter().map(|c| c.graded_count()).sum();
+    let total: usize = course.categories.iter().map(|c| c.evaluations.len()).sum();
+    WheelItem {
+        name: course.name.clone(),
+        value: match course.final_grade().filter(|_| graded > 0) {
+            Some(grade) => format!("{:.0}", Course::round_grade(grade)),
+            None => "\u{2013}".to_string(),
+        },
+        // Graded evaluations out of all of them.
+        detail: if total > 0 {
+            format!("\u{b7} {graded}/{total}")
+        } else {
+            String::new()
+        },
+        color: path_color(&course.path_to_pass()),
+    }
 }
 
 /// The course panel, or how to start when there is no course to show.

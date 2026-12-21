@@ -50,6 +50,8 @@ const SAPPHIRE: Color = Color::Rgb(0x74, 0xc7, 0xec);
 const BLUE: Color = Color::Rgb(0x89, 0xb4, 0xfa);
 const LAVENDER: Color = Color::Rgb(0xb4, 0xbe, 0xfe);
 const MAUVE: Color = Color::Rgb(0xcb, 0xa6, 0xf7);
+const PINK: Color = Color::Rgb(0xf5, 0xc2, 0xe7);
+const TEAL: Color = Color::Rgb(0x94, 0xe2, 0xd5);
 
 /// A complete semantic colour theme used by every UI component.
 #[derive(Debug, Clone, Copy)]
@@ -126,6 +128,11 @@ pub struct Theme {
     // -- User template indicator ------------------------------------------
     /// Colour used for user-created template items.
     pub user_template: Color,
+
+    // -- Identity ---------------------------------------------------------
+    /// Colours that tell the items of a list apart and mean nothing else, so
+    /// none of them is the pass or the fail colour.
+    pub identity: [Color; 7],
 }
 
 /// The default Kalk theme — Catppuccin Mocha with rounded borders.
@@ -182,6 +189,9 @@ pub const DEFAULT_THEME: Theme = Theme {
 
     // User template — Flamingo (soft pink, distinct from system templates)
     user_template: FLAMINGO,
+
+    // Identity — neighbours sit far apart on the colour wheel.
+    identity: [MAUVE, AMBER, SAPPHIRE, PINK, TEAL, PEACH, BLUE],
 };
 
 impl Theme {
@@ -224,6 +234,7 @@ impl Theme {
             popup_separator: indexed(self.popup_separator),
             weight_label: indexed(self.weight_label),
             user_template: indexed(self.user_template),
+            identity: self.identity.map(indexed),
             border_type: self.border_type,
         }
     }
@@ -268,6 +279,15 @@ fn nearest_256(r: u8, g: u8, b: u8) -> u8 {
     }
 }
 
+/// Mix two RGB colours. Indexed ones cannot be mixed: the nearer one is used.
+pub(super) fn blend(from: Color, to: Color, amount: f64) -> Color {
+    let (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) = (from, to) else {
+        return if amount < 0.5 { from } else { to };
+    };
+    let mix = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * amount).round() as u8;
+    Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2))
+}
+
 /// Whether the terminal advertises 24-bit colour. Most that support it set
 /// `COLORTERM`; Windows Terminal does not, but sets `WT_SESSION`.
 fn supports_truecolor() -> bool {
@@ -309,5 +329,13 @@ mod tests {
     fn the_palette_keeps_its_hue_in_256_colours() {
         // Catppuccin green and red must not collapse into the same index.
         assert_ne!(nearest_256(0xa6, 0xe3, 0xa1), nearest_256(0xf3, 0x8b, 0xa8));
+    }
+
+    #[test]
+    fn colours_blend_only_when_they_are_rgb() {
+        let (black, white) = (Color::Rgb(0, 0, 0), Color::Rgb(200, 100, 50));
+        assert_eq!(blend(black, white, 0.5), Color::Rgb(100, 50, 25));
+        let (a, b) = (Color::Indexed(1), Color::Indexed(2));
+        assert_eq!((blend(a, b, 0.2), blend(a, b, 0.8)), (a, b));
     }
 }

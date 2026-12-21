@@ -25,11 +25,12 @@
 use std::time::{Duration, Instant};
 
 use ratatui::{Frame, buffer::Buffer, layout::Rect, style::Color};
-use tachyonfx::{CellFilter, Effect, Interpolation, fx, pattern::SweepPattern};
+use tachyonfx::{CellFilter, ColorSpace, Effect, Interpolation, fx, pattern::SweepPattern};
 use uuid::Uuid;
 
 use super::home::dashboard_panel;
 use super::theme::theme;
+use super::wheel::distance;
 use super::{course_panel, summary_area};
 use crate::app::{App, Screen, StatusSeverity};
 use crate::model::{Course, PathToPass};
@@ -46,6 +47,11 @@ const SHINE_EVERY: Duration = Duration::from_secs(7);
 /// Frames of the light: slow enough not to need all of [`FRAME`]'s.
 const SHINE_FRAME: Duration = Duration::from_millis(33);
 
+/// How long a side list takes to turn to a new selection.
+const TURN: Duration = Duration::from_millis(220);
+/// A jump further than this is shown as if it came from here: spinning
+/// through a long list would take the eye nowhere.
+const TURN_MAX: isize = 3;
 /// A secured course is worth two hops: up, down, up, down.
 const HOP_STEP: Duration = Duration::from_millis(170);
 const HOP_STEPS: u32 = 4;
@@ -59,6 +65,8 @@ pub struct Motion {
     pub gain: Option<f64>,
     /// The owl is in the air.
     pub hopping: bool,
+    /// Items the side list still has to turn to its selection.
+    pub turn: f64,
     /// How far the light has crossed the wordmark, from 0 to 1.
     pub shine: Option<f64>,
 }
@@ -95,6 +103,12 @@ impl SeenCourse {
     }
 }
 
+/// Progress through `duration`, from 0 to 1, slowing down as it ends.
+fn ease_out(elapsed: Duration, duration: Duration) -> f64 {
+    let progress = (elapsed.as_secs_f64() / duration.as_secs_f64()).min(1.0);
+    1.0 - (1.0 - progress).powi(2)
+}
+
 /// A grade on its way from one value to another.
 #[derive(Debug, Clone, Copy)]
 struct GradeChange {
@@ -105,13 +119,48 @@ struct GradeChange {
 
 impl GradeChange {
     fn motion(&self) -> Motion {
-        let progress = self.elapsed.as_secs_f64() / GRADE_TRAVEL.as_secs_f64();
-        let eased = 1.0 - (1.0 - progress.min(1.0)).powi(2);
+        let eased = ease_out(self.elapsed, GRADE_TRAVEL);
         Motion {
             grade: Some(self.from + (self.to - self.from) * eased),
             gain: Some(self.to - self.from),
             ..Motion::default()
         }
+    }
+}
+
+/// The side list on screen, as last drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SeenList {
+    /// The semester whose courses it lists; `None` for the semesters.
+    semester: Option<Uuid>,
+    selected: usize,
+    len: usize,
+}
+
+impl SeenList {
+    fn new(app: &App) -> Option<Self> {
+        match app.screen {
+            Screen::Home => Some(Self {
+                semester: None,
+                selected: app.selected_semester,
+                len: app.semesters.len(),
+            }),
+            Screen::Main => Some(Self {
+                semester: Some(app.current_semester().id),
+                selected: app.selected_course?,
+                len: app.courses().len(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Items between this selection and the one in `next`, when both are the
+    /// same list.
+    fn turn_to(&self, next: &Self) -> isize {
+        if self.semester != next.semester || self.len != next.len {
+            return 0;
+        }
+        distance(self.selected, next.selected, self.len).clamp(-TURN_MAX, TURN_MAX)
     }
 }
 
@@ -130,6 +179,9 @@ pub struct Transitions {
     cues: Vec<Cue>,
     effects: Vec<(Effect, Rect)>,
     grade: Option<GradeChange>,
+    list: Option<SeenList>,
+    /// Items the side list set off to turn, and for how long it has.
+    turn: Option<(isize, Duration)>,
     /// Time since the owl started hopping.
     hop: Option<Duration>,
     /// Time since the light last set off, while the wordmark is on screen.
@@ -173,6 +225,18 @@ impl Transitions {
             .map(|since| since + elapsed)
             .filter(|since| *since < HOP_STEP * HOP_STEPS);
 
+        self.turn = self
+            .turn
+            .map(|(items, since)| (items, since + elapsed))
+            .filter(|(_, since)| *since < TURN);
+        let list = SeenList::new(app);
+        if let (Some(before), Some(now)) = (self.list, list)
+            && before.turn_to(&now) != 0
+        {
+            self.turn = Some((before.turn_to(&now), Duration::ZERO));
+        }
+        self.list = list;
+
         self.notice(app);
         // The effects blend RGB colours, which the 256-colour palette lacks.
         if !app.animations || matches!(theme().text_primary, Color::Indexed(_)) {
@@ -180,6 +244,9 @@ impl Transitions {
             self.shine = None;
         }
         Motion {
+            turn: self.turn.map_or(0.0, |(items, since)| {
+                items as f64 * (1.0 - ease_out(since, TURN))
+            }),
             hopping: self
                 .hop
                 .is_some_and(|since| (since.as_millis() / HOP_STEP.as_millis()).is_multiple_of(2)),
@@ -290,6 +357,7 @@ impl Transitions {
         self.effects.clear();
         self.grade = None;
         self.hop = None;
+        self.turn = None;
         self.shine = self.shine.map(|since| since.max(SHINE));
     }
 
@@ -314,14 +382,21 @@ impl Transitions {
             }
         });
         let hop = self.hop.map(|_| SHINE_FRAME);
-        grade.into_iter().chain(shine).chain(hop).min()
+        let turn = self.turn.map(|_| FRAME);
+        grade.into_iter().chain(shine).chain(hop).chain(turn).min()
     }
+}
+
+/// Text fading in from `color`. Mixed in RGB: the default goes around the
+/// colour wheel, and turns grey into orange by way of pink.
+fn fade_from(color: Color, timer: (u32, Interpolation)) -> Effect {
+    fx::fade_from_fg(color, timer).with_color_space(ColorSpace::Rgb)
 }
 
 /// Content surfacing from the top down. `fade_from_fg` plays its pattern
 /// backwards, so sweeps are given the opposite direction to the one seen.
 fn appear(ms: u32) -> Effect {
-    fx::fade_from_fg(theme().shadow_bg, (ms, Interpolation::QuadOut))
+    fade_from(theme().shadow_bg, (ms, Interpolation::QuadOut))
         .with_pattern(SweepPattern::down_to_up(8))
 }
 
@@ -340,29 +415,26 @@ fn start(
         Cue::ScreenOpened => (appear(350), screen),
         Cue::SemesterSwitched => (appear(300), dashboard_panel(app, screen)),
         Cue::Popup => (
-            fx::fade_from_fg(t.text_secondary, quick(120)),
+            fade_from(t.text_secondary, quick(120)),
             previous
                 .and_then(|before| changed_area(before, frame.buffer_mut()))
                 .unwrap_or(screen),
         ),
         Cue::CourseSwitched => (
-            fx::fade_from_fg(t.text_muted, quick(100)),
+            fade_from(t.text_muted, quick(100)),
             course_panel(app, screen),
         ),
         Cue::CourseSecured => (
-            fx::fade_from_fg(t.status_pass, quick(600))
-                .with_pattern(SweepPattern::right_to_left(16)),
+            fade_from(t.status_pass, quick(600)).with_pattern(SweepPattern::right_to_left(16)),
             summary_area(app, screen)?,
         ),
         Cue::SimulationToggled => (
-            fx::fade_from_fg(t.status_target, quick(250))
-                .with_pattern(SweepPattern::right_to_left(24)),
+            fade_from(t.status_target, quick(250)).with_pattern(SweepPattern::right_to_left(24)),
             screen,
         ),
         // The focused field is the only thing drawn in this colour.
         Cue::InputRejected => (
-            fx::fade_from_fg(t.status_fail, quick(400))
-                .with_filter(CellFilter::FgColor(t.input_active)),
+            fade_from(t.status_fail, quick(400)).with_filter(CellFilter::FgColor(t.input_active)),
             screen,
         ),
     })
@@ -563,6 +635,34 @@ mod tests {
         );
         assert_eq!(cues_after(|_| {}), []);
         assert_eq!(cues_after(|app| app.enter_semester()), opened);
+    }
+
+    #[test]
+    fn a_side_list_turns_to_its_new_selection_and_stops() {
+        if !palette_has_motion() {
+            return;
+        }
+        let mut stage = Stage::new();
+        for name in ["B", "C", "D"] {
+            stage
+                .app
+                .courses_mut()
+                .push(Course::new(name.to_string(), 55.0));
+        }
+        stage.frame(0);
+        stage.app.next_course();
+        assert_eq!(stage.frame(5_000).turn, 1.0);
+        let midway = stage.frame(80).turn;
+        assert!(midway > 0.0 && midway < 1.0, "{midway}");
+        assert_eq!(stage.frame(200).turn, 0.0);
+
+        // From the first back to the last is one step, not three.
+        stage.app.previous_course();
+        stage.frame(0);
+        stage.transitions.finish();
+        stage.app.previous_course();
+        assert_eq!(stage.app.selected_course, Some(3));
+        assert_eq!(stage.frame(0).turn, -1.0);
     }
 
     #[test]

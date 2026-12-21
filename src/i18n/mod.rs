@@ -359,6 +359,7 @@ pub struct Messages {
     pub grade_short: &'static str,
     pub help_jump_category: &'static str,
     pub eval_minimum: &'static str,
+    pub list_start: &'static str,
     pub metric_goal: &'static str,
     pub path_secured: &'static str,
     pub effort_on_track: &'static str,

@@ -461,6 +461,7 @@ next to an action that names it:
     grade_short: "Grade",
     help_jump_category: "Previous / next category",
     eval_minimum: "each at least",
+    list_start: "start",
     metric_goal: "Goal",
     path_secured: "Passing even with zeros ahead",
     effort_on_track: "On track",

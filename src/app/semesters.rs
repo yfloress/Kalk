@@ -58,21 +58,25 @@ impl App {
         self.screen = Screen::Main;
     }
 
+    /// Turn the list of semesters by one, from the last back to the first.
     pub fn next_semester(&mut self) {
-        if self.selected_semester + 1 < self.semesters.len() {
-            self.selected_semester += 1;
-            self.reset_course_selection();
-        }
+        self.turn_semesters(1);
     }
 
     pub fn previous_semester(&mut self) {
-        if self.selected_semester > 0 {
-            self.selected_semester -= 1;
+        self.turn_semesters(-1);
+    }
+
+    fn turn_semesters(&mut self, step: isize) {
+        let count = self.semesters.len() as isize;
+        let target = (self.selected_semester as isize + step).rem_euclid(count) as usize;
+        if target != self.selected_semester {
+            self.selected_semester = target;
             self.reset_course_selection();
         }
     }
 
-    /// Open the highlighted semester in the main three-panel view.
+    /// Open the highlighted semester in the main view.
     pub fn enter_semester(&mut self) {
         self.focus = Focus::Courses;
         self.screen = Screen::Main;
