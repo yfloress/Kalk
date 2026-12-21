@@ -249,3 +249,105 @@ fn animation_setting_is_included_in_config_and_toggles_both_directions() {
     app.next_setting();
     assert_eq!(app.selected_setting, 3);
 }
+
+/// `library()` with its evaluation selected, inside a simulation so that
+/// confirming a form never writes to disk.
+fn grading() -> App {
+    let mut app = library();
+    app.selected_semester = 1;
+    app.selected_course = Some(0);
+    app.selected_category = Some(0);
+    app.toggle_simulation();
+    app
+}
+
+fn first_grade(app: &App) -> Option<f64> {
+    app.courses()[0].categories[0].evaluations[0].grade
+}
+
+#[test]
+fn a_mistyped_grade_keeps_the_form_open_and_the_old_grade() {
+    for typed in ["6.2.", "620", "."] {
+        let mut app = grading();
+        app.courses_mut()[0].categories[0].evaluations[0].grade = Some(62.0);
+        app.selected_evaluation = Some(0);
+        app.start_edit_evaluation();
+        app.edit_grade = typed.into();
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen, Screen::EditingEvaluation { is_new: false });
+        assert_eq!(app.input_field, InputField::Grade);
+        assert_eq!(
+            app.status_message.as_deref(),
+            Some(app.messages().percent_invalid)
+        );
+        assert_eq!(first_grade(&app), Some(62.0), "{typed}");
+    }
+}
+
+#[test]
+fn clearing_a_grade_on_purpose_still_works() {
+    let mut app = grading();
+    app.courses_mut()[0].categories[0].evaluations[0].grade = Some(62.0);
+    app.selected_evaluation = Some(0);
+    app.start_edit_evaluation();
+    app.edit_grade.clear();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.screen, Screen::Main);
+    assert_eq!(first_grade(&app), None);
+}
+
+#[test]
+fn a_mistyped_weight_or_rule_does_not_reach_the_category() {
+    let mut app = grading();
+    app.start_edit_category();
+    app.edit_weight = "4.0.".into();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.input_field, InputField::Weight);
+    app.edit_weight = "40".into();
+    app.edit_min_average = "500".into();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.input_field, InputField::MinimumAverage);
+    assert!(app.show_advanced_rules);
+    assert_eq!(app.courses()[0].categories[0].weight, 100.0);
+}
+
+#[test]
+fn an_unused_ceiling_never_blocks_the_category_form() {
+    let mut app = grading();
+    app.start_edit_category();
+    app.edit_cap_final_grade = "5.4.".into();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.screen, Screen::Main);
+}
+
+#[test]
+fn typing_a_grade_over_an_evaluation_enters_it() {
+    let mut app = grading();
+    press(&mut app, KeyCode::Char('l'));
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.selected_evaluation, Some(0));
+    for key in ['7', '2', '.', '5'] {
+        press(&mut app, KeyCode::Char(key));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.screen, Screen::Main);
+    assert_eq!(first_grade(&app), Some(72.5));
+}
+
+#[test]
+fn digits_do_nothing_outside_the_evaluations_panel() {
+    let mut app = grading();
+    press(&mut app, KeyCode::Char('7'));
+    assert_eq!(app.screen, Screen::Main);
+}
+
+#[test]
+fn a_simulation_remembers_the_real_course() {
+    let mut app = grading();
+    app.courses_mut()[0].categories[0].evaluations[0].grade = Some(90.0);
+    let real = app.course_before_simulation().unwrap();
+    assert_eq!(real.categories[0].evaluations[0].grade, None);
+    app.toggle_simulation();
+    assert!(app.course_before_simulation().is_none());
+}

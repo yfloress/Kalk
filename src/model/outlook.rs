@@ -21,7 +21,43 @@
 //! zero — so these answer the other half: the best case, and what is still in
 //! play to get there.
 
-use super::{Course, GlobalExamPolicy, MAX_GRADE, MIN_GRADE, NeededGrade};
+use super::needed::without_noise;
+use super::{
+    Category, CategoryRules, Course, CourseOutcome, Evaluation, GlobalExamPolicy, MAX_GRADE,
+    MIN_GRADE, NeededGrade, NeededGradeStatus,
+};
+
+/// How much the grade still needed asks for, next to what passing takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effort {
+    /// Keeping up passing grades is enough.
+    OnTrack,
+    /// Above the passing grade, in the lower half of what is left above it.
+    Demanding,
+    /// Closer to full marks than to a bare pass.
+    Steep,
+}
+
+/// What stands between a course and passing it. [`Course::outcome`] judges
+/// the grade as it is today; this says what it takes from here on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PathToPass {
+    /// Nothing to judge yet.
+    NoEvaluations,
+    /// Passes even if everything still open scores zero.
+    Secured,
+    /// Passes if each of the `open` evaluations reaches `grade`.
+    Reachable {
+        grade: f64,
+        open: usize,
+        effort: Effort,
+    },
+    /// Only the global exam can save it. The grade it asks for is known once
+    /// no other evaluation is open to change it.
+    GlobalExam { grade: Option<f64> },
+    /// Not even full marks on everything left would do.
+    OutOfReach,
+}
 
 impl Course {
     /// The highest final grade still reachable: full marks on everything
@@ -36,7 +72,7 @@ impl Course {
         // Recomputed on a filled-in copy so every category rule (drop lowest,
         // minimums, global policy) applies to the best case exactly as it
         // does to the current standing.
-        let mut ideal = self.clone();
+        let mut ideal = self.with_everything_open();
         for category in &mut ideal.categories {
             for evaluation in &mut category.evaluations {
                 if evaluation.grade.is_none() {
@@ -49,6 +85,35 @@ impl Course {
         }
 
         ideal.final_grade()
+    }
+
+    /// The course with one ungraded evaluation standing in for each part not
+    /// set up yet: categories without evaluations, and weight no category has
+    /// claimed. Left out they would count as lost, and a course still being
+    /// typed in would be declared failed.
+    ///
+    /// Stand-ins only fill empty categories or come last, so indices into the
+    /// real course stay valid.
+    fn with_everything_open(&self) -> Course {
+        let stand_in = || Evaluation::new(String::new());
+        let mut course = self.clone();
+        for category in &mut course.categories {
+            if category.evaluations.is_empty() && category.weight > 0.0 {
+                let mut evaluation = stand_in();
+                evaluation.weight = category.rules.weighted_evaluations.then_some(100.0);
+                category.evaluations.push(evaluation);
+            }
+        }
+        let unclaimed = self.remaining_weight();
+        if unclaimed > 0.01 {
+            course.categories.push(Category::with_rules(
+                String::new(),
+                unclaimed,
+                vec![stand_in()],
+                CategoryRules::default(),
+            ));
+        }
+        course
     }
 
     /// True when even full marks on everything left cannot reach the passing
@@ -117,6 +182,53 @@ impl Course {
             .sum()
     }
 
+    /// What it takes to pass from where the course stands.
+    pub fn path_to_pass(&self) -> PathToPass {
+        let outcome = self.outcome();
+        match outcome {
+            CourseOutcome::NoData => return PathToPass::NoEvaluations,
+            CourseOutcome::Passing => return PathToPass::Secured,
+            CourseOutcome::Failing | CourseOutcome::PendingGlobal => {}
+        }
+
+        let needed = self.needed_across_open(None);
+        match (needed.status, needed.value) {
+            (NeededGradeStatus::Warning, Some(grade)) => PathToPass::Reachable {
+                grade,
+                open: needed.spread_over,
+                effort: self.effort_for(grade),
+            },
+            (NeededGradeStatus::GlobalOnly, _) => PathToPass::GlobalExam { grade: None },
+            _ if outcome == CourseOutcome::PendingGlobal => PathToPass::GlobalExam {
+                grade: self.needed_global_grade().value,
+            },
+            _ => PathToPass::OutOfReach,
+        }
+    }
+
+    fn effort_for(&self, grade: f64) -> Effort {
+        if grade <= self.passing_grade {
+            Effort::OnTrack
+        } else if grade <= (self.passing_grade + MAX_GRADE) / 2.0 {
+            Effort::Demanding
+        } else {
+            Effort::Steep
+        }
+    }
+
+    /// How urgently a course needs attention, higher first; `None` when
+    /// nothing is at stake. One that depends on its global outranks any that
+    /// can still pass without it, and a lost one comes last: attention no
+    /// longer changes its result.
+    pub(super) fn urgency(&self) -> Option<f64> {
+        match self.path_to_pass() {
+            PathToPass::NoEvaluations | PathToPass::Secured => None,
+            PathToPass::Reachable { grade, .. } => Some(grade),
+            PathToPass::GlobalExam { grade } => Some(MAX_GRADE + grade.unwrap_or(MIN_GRADE)),
+            PathToPass::OutOfReach => Some(MIN_GRADE),
+        }
+    }
+
     /// First evaluation still without a grade, as `(category, evaluation)`.
     /// This is the one a "what do I need" hint should talk about.
     pub fn next_ungraded(&self) -> Option<(usize, usize)> {
@@ -154,7 +266,10 @@ impl Course {
             return self.needed_grade_for_evaluation(category_idx, eval_idx, false);
         }
 
-        if self.open_evaluations(Some((category_idx, eval_idx))).len() <= 1 {
+        let open = self
+            .with_everything_open()
+            .open_evaluations(Some((category_idx, eval_idx)));
+        if open.len() <= 1 {
             return self.needed_grade_for_evaluation(category_idx, eval_idx, ignore_current_grade);
         }
         self.needed_across_open(Some((category_idx, eval_idx)))
@@ -163,11 +278,12 @@ impl Course {
     /// The even grade needed on every ungraded evaluation (plus `target`, if
     /// given) to pass without the global exam.
     pub fn needed_across_open(&self, target: Option<(usize, usize)>) -> NeededGrade {
-        let open = self.open_evaluations(target);
+        let course = self.with_everything_open();
+        let open = course.open_evaluations(target);
         if open.is_empty() {
             return NeededGrade::info();
         }
-        let passes_at = |grade: f64| self.passes_with_open_at(&open, grade);
+        let passes_at = |grade: f64| course.passes_with_open_at(&open, grade);
 
         if passes_at(MIN_GRADE) {
             return NeededGrade::success(0.0).spread_over(open.len());
@@ -193,7 +309,11 @@ impl Course {
                 low = mid;
             }
         }
-        NeededGrade::warning(high).spread_over(open.len())
+        // Bisection stops a hair above the boundary; left there, a needed 69
+        // would be shown as 70.
+        let exact = without_noise(high);
+        let needed = if passes_at(exact) { exact } else { high };
+        NeededGrade::warning(needed).spread_over(open.len())
     }
 
     /// Every ungraded evaluation as `(category, evaluation)`, plus `target`

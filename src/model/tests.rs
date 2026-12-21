@@ -3844,3 +3844,126 @@ fn test_category_and_graded_eval_use_the_course_rounding() {
         NeededGradeStatus::Success
     );
 }
+
+// =============================================================================
+// Path to pass
+// =============================================================================
+
+/// One category worth 100% whose evaluations carry `grades`.
+fn course_with_evaluations(name: &str, grades: &[Option<f64>]) -> Course {
+    let mut course = Course::new(name.to_string(), DEFAULT_PASSING_GRADE);
+    let mut category = Category::new("Exams".to_string(), 100.0);
+    category.evaluations = grades
+        .iter()
+        .enumerate()
+        .map(|(i, grade)| {
+            let mut evaluation = Evaluation::new(format!("E{i}"));
+            evaluation.grade = *grade;
+            evaluation
+        })
+        .collect();
+    course.categories.push(category);
+    course
+}
+
+#[test]
+fn test_path_to_pass_without_evaluations_or_with_a_secured_course() {
+    let empty = Course::new("Empty".to_string(), DEFAULT_PASSING_GRADE);
+    assert_eq!(empty.path_to_pass(), PathToPass::NoEvaluations);
+
+    let secured = course_with_evaluations("Ok", &[Some(100.0), Some(80.0), None]);
+    assert_eq!(secured.path_to_pass(), PathToPass::Secured);
+}
+
+#[test]
+fn test_path_to_pass_grades_the_effort_against_the_passing_grade() {
+    let effort_after =
+        |grade: f64| match course_with_evaluations("C", &[Some(grade), None]).path_to_pass() {
+            PathToPass::Reachable { open, effort, .. } => {
+                assert_eq!(open, 1);
+                effort
+            }
+            other => panic!("{grade}: {other:?}"),
+        };
+    assert_eq!(effort_after(60.0), Effort::OnTrack); // needs 49
+    assert_eq!(effort_after(40.0), Effort::Demanding); // needs 69
+    assert_eq!(effort_after(20.0), Effort::Steep); // needs 89
+}
+
+#[test]
+fn test_path_to_pass_is_out_of_reach_only_without_a_global_to_save_it() {
+    let mut course = course_with_evaluations("C", &[Some(5.0), None]);
+    assert_eq!(course.path_to_pass(), PathToPass::OutOfReach);
+
+    // With an evaluation still open, what the global asks for is not settled.
+    course.global_policy = GlobalExamPolicy::Weighted {
+        semester_weight: 0.5,
+        global_weight: 0.5,
+    };
+    assert_eq!(
+        course.path_to_pass(),
+        PathToPass::GlobalExam { grade: None }
+    );
+
+    course.categories[0].evaluations[1].grade = Some(45.0);
+    match course.path_to_pass() {
+        PathToPass::GlobalExam { grade: Some(grade) } => assert!((grade - 84.0).abs() < 0.01),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn test_semester_critical_is_the_hardest_to_pass_not_the_lowest_grade() {
+    // "Early" has the lower grade only because little of it is graded yet.
+    let early = course_with_evaluations("Early", &[Some(60.0), None, None, None]);
+    let hard = course_with_evaluations("Hard", &[Some(35.0), None]);
+    let lost = course_with_evaluations("Lost", &[Some(5.0), Some(5.0), None]);
+    assert!(early.final_grade() < hard.final_grade());
+
+    let m = semester_with(vec![early, hard, lost]).metrics();
+    assert_eq!(m.critical, Some(1));
+}
+
+#[test]
+fn test_needed_grade_on_a_whole_number_does_not_ask_for_one_more() {
+    // 40 and x average 54.5 at exactly x = 69.
+    let one = course_with_evaluations("One", &[Some(40.0), None]);
+    assert_eq!(one.needed_across_open(None).value, Some(69.0));
+    assert_eq!(one.needed_grade_ahead(0, 1, false).value, Some(69.0));
+
+    // Three evaluations, two open: 30 + 2x = 163.5, so x = 66.75 stays as is.
+    let two = course_with_evaluations("Two", &[Some(30.0), None, None]);
+    let needed = two.needed_across_open(None).value.unwrap();
+    assert!((needed - 66.75).abs() < 0.001, "{needed}");
+}
+
+#[test]
+fn test_a_course_still_being_set_up_is_not_declared_lost() {
+    // 30% graded low, and 70% in a category without evaluations yet.
+    let mut course = course_with_evaluations("New", &[Some(20.0)]);
+    course.categories[0].weight = 30.0;
+    course
+        .categories
+        .push(Category::new("Projects".to_string(), 70.0));
+    let expect_reachable = |course: &Course| {
+        assert!(!course.is_unrecoverable());
+        assert!((course.best_case_grade().unwrap() - 76.0).abs() < 0.01);
+        match course.path_to_pass() {
+            // (54.5 - 6) / 0.7
+            PathToPass::Reachable { grade, open, .. } => {
+                assert!((grade - 69.2857).abs() < 0.001, "{grade}");
+                assert_eq!(open, 1);
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    expect_reachable(&course);
+
+    // The same with that 70% not claimed by any category.
+    course.categories.pop();
+    expect_reachable(&course);
+
+    // Once everything is set up and graded, a lost course is lost.
+    course.categories[0].weight = 100.0;
+    assert_eq!(course.path_to_pass(), PathToPass::OutOfReach);
+}

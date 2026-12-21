@@ -23,7 +23,9 @@ use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, widgets::Widget};
 
 fn render(app: &App, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|frame| draw(frame, app)).unwrap();
+    terminal
+        .draw(|frame| draw(frame, app, &Motion::default()))
+        .unwrap();
     terminal.backend().buffer().clone()
 }
 
@@ -355,7 +357,9 @@ fn edited_input_scrolls_horizontally_and_positions_a_real_cursor() {
     };
     app.edit_focused_text(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
     let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
-    let completed = terminal.draw(|frame| draw(frame, &app)).unwrap();
+    let completed = terminal
+        .draw(|frame| draw(frame, &app, &Motion::default()))
+        .unwrap();
     assert!(
         !completed
             .buffer
@@ -402,4 +406,174 @@ fn search_and_json_editor_render_at_small_sizes_and_show_native_hints() {
         assert!(text.contains("F3"));
         assert!(text.contains("Esc"));
     }
+}
+
+fn screen_text(app: &App, width: u16, height: u16) -> String {
+    let buffer = render(app, width, height);
+    (0..height)
+        .map(|y| row_text(&buffer, y))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A course that needs 69 in the last of its two evaluations.
+fn app_with_course(language: Language) -> App {
+    let mut course = Course::new("Structural Mechanics".to_string(), 55.0);
+    let mut category = Category::new("Exams".to_string(), 100.0);
+    category.evaluations = vec![
+        Evaluation::with_grade("Midterm".to_string(), 40.0),
+        Evaluation::new("Final".to_string()),
+    ];
+    course.categories.push(category);
+    let mut app = App {
+        language,
+        selected_course: Some(0),
+        selected_category: Some(0),
+        use_nerd_fonts: false,
+        ..Default::default()
+    };
+    app.courses_mut().push(course);
+    app
+}
+
+#[test]
+fn the_grade_needed_is_big_and_whole_at_every_size() {
+    let digits: Vec<String> = big_number::big_number(69)
+        .iter()
+        .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    for language in [Language::English, Language::Spanish] {
+        let app = app_with_course(language);
+        for (width, height) in [(80, 24), (80, 50), (100, 24), (120, 30), (160, 50)] {
+            let text = screen_text(&app, width, height);
+            for row in &digits {
+                assert!(text.contains(row.trim_end()), "{width}x{height}\n{text}");
+            }
+            for word in [app.messages().need, "Final", app.messages().metric_goal] {
+                assert!(text.contains(word), "{width}x{height} {word}\n{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_short_terminal_gives_up_the_bar() {
+    let app = app_with_course(Language::Spanish);
+    assert!(!screen_text(&app, 120, 24).contains('\u{2592}'));
+    assert!(screen_text(&app, 80, 40).contains('\u{2592}'));
+    assert!(screen_text(&app, 120, 40).contains('\u{2592}'));
+}
+
+#[test]
+fn eighty_columns_show_names_and_grades_in_every_panel() {
+    let text = screen_text(&app_with_course(Language::Spanish), 80, 24);
+    for expected in ["Structural", "Midterm", "Final", "40"] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+}
+
+#[test]
+fn the_main_screen_survives_any_size() {
+    let mut app = app_with_course(Language::Spanish);
+    for screen in [
+        Screen::Main,
+        Screen::EditingEvaluation { is_new: false },
+        Screen::EnteringGlobalGrade,
+        Screen::Help,
+    ] {
+        app.screen = screen;
+        for width in [0, 1, 5, 20, 47, 80] {
+            for height in [0, 1, 4, 9, 24] {
+                render(&app, width, height);
+            }
+        }
+    }
+}
+
+#[test]
+fn help_scrolls_to_its_last_shortcut_on_a_short_terminal() {
+    for language in [Language::English, Language::Spanish] {
+        let mut app = App {
+            screen: Screen::Help,
+            language,
+            ..Default::default()
+        };
+        let last = app.messages().change_language;
+        assert!(!screen_text(&app, 80, 24).contains(&format!("L            {last}")));
+        app.scroll_help(i32::MAX, help_max_scroll(&app, 80, 24));
+        assert!(screen_text(&app, 80, 24).contains(&format!("L            {last}")));
+        // Everything fits on a tall one, whatever offset was left behind.
+        assert_eq!(help_max_scroll(&app, 80, 60), 0);
+        assert!(screen_text(&app, 80, 60).contains(app.messages().help_group_global));
+    }
+}
+
+#[test]
+fn the_evaluation_form_fits_a_standard_terminal() {
+    let mut app = app_with_course(Language::Spanish);
+    app.focus = Focus::Evaluations;
+    app.selected_evaluation = Some(1);
+    app.start_edit_evaluation();
+    let text = screen_text(&app, 80, 24);
+    for expected in [
+        app.messages().grade,
+        app.messages().name,
+        app.messages().need_to_pass,
+        "Esc",
+    ] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+}
+
+#[test]
+fn an_empty_semester_says_how_to_start_from_any_panel() {
+    for language in [Language::English, Language::Spanish] {
+        let mut app = App {
+            language,
+            use_nerd_fonts: false,
+            ..Default::default()
+        };
+        for focus in [Focus::Courses, Focus::Categories, Focus::Evaluations] {
+            app.focus = focus;
+            for (width, height) in [(80, 24), (120, 60)] {
+                let text = screen_text(&app, width, height);
+                assert!(text.contains(app.messages().empty_courses), "{text}");
+                assert!(
+                    text.contains(&format!("[n] {}", app.messages().new)),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_categories_and_evaluations_offer_the_key_that_fills_them() {
+    let mut app = app_with_course(Language::Spanish);
+    app.courses_mut()[0].categories[0].evaluations.clear();
+    app.focus = Focus::Evaluations;
+    let text = screen_text(&app, 120, 34);
+    assert!(text.contains(app.messages().empty_evaluations), "{text}");
+    // Both keys keep their labels even in a narrow panel.
+    for label in [app.messages().new_eval, app.messages().bulk_add] {
+        assert!(text.contains(&format!("] {label}")), "{text}");
+    }
+
+    app.courses_mut()[0].categories.clear();
+    app.selected_category = None;
+    app.focus = Focus::Categories;
+    let text = screen_text(&app, 120, 34);
+    assert!(text.contains(app.messages().empty_categories), "{text}");
+    assert!(text.contains(&format!("[n] {}", app.messages().new_category)));
+}
+
+#[test]
+fn the_wordmark_fills_a_tall_dashboard_and_yields_on_a_short_one() {
+    let mut app = app_with_course(Language::English);
+    app.screen = Screen::Home;
+    let last_row = r"\|__| \|__|\|__|\|__|\|_______|\|__| \|__|";
+    assert!(screen_text(&app, 120, 50).contains(last_row));
+    let short = screen_text(&app, 80, 24);
+    assert!(!short.contains(last_row));
+    assert!(short.contains("Structural Mechanics"));
 }

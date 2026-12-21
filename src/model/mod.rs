@@ -41,6 +41,7 @@ mod tests;
 pub use attendance::{Attendance, AttendanceAction};
 pub use category::{AveragingMethod, Category, CategoryRules, MinimumNotMetAction};
 pub use needed::{NeededGrade, NeededGradeStatus};
+pub use outlook::{Effort, PathToPass};
 pub use semester::{Semester, SemesterMetrics, cumulative_average};
 
 use serde::{Deserialize, Serialize};

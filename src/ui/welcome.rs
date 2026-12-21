@@ -28,12 +28,13 @@ use ratatui::{
 use crate::app::App;
 use crate::i18n::Language;
 
-use super::home::wordmark_lines;
 use super::icons::icons;
 use super::keyhints::render_hint;
 use super::theme::theme;
+use super::transitions::Motion;
+use super::wordmark::{WORDMARK_HEIGHT, draw_wordmark};
 
-pub fn draw_welcome(frame: &mut Frame, app: &App, fonts_step: bool) {
+pub fn draw_welcome(frame: &mut Frame, app: &App, motion: &Motion, fonts_step: bool) {
     let t = theme();
 
     let block = Block::default()
@@ -43,19 +44,16 @@ pub fn draw_welcome(frame: &mut Frame, app: &App, fonts_step: bool) {
     let inner = block.inner(frame.area());
     frame.render_widget(block, frame.area());
 
-    let art = wordmark_lines(t.status_info);
-    let art_h = art.len() as u16;
-
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(art_h + 2),
+            Constraint::Length(WORDMARK_HEIGHT + 2),
             Constraint::Min(0),
             Constraint::Length(2),
         ])
         .split(inner);
 
-    draw_art(frame, &art, rows[0]);
+    draw_wordmark(frame, rows[0], motion.shine);
 
     if fonts_step {
         draw_font_step(frame, app, rows[1]);
@@ -64,30 +62,6 @@ pub fn draw_welcome(frame: &mut Frame, app: &App, fonts_step: bool) {
     }
 
     draw_hint(frame, app, fonts_step, rows[2]);
-}
-
-/// Centred as one block and left-aligned inside it, so the diagonals hold.
-fn draw_art(frame: &mut Frame, art: &[Line<'static>], area: Rect) {
-    let width = art
-        .iter()
-        .map(|l| l.spans.iter().map(|s| s.content.chars().count()).sum())
-        .max()
-        .unwrap_or(0) as u16;
-
-    if area.width < width || area.height < art.len() as u16 {
-        return;
-    }
-
-    let target = Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + 1,
-        width,
-        height: art.len() as u16,
-    };
-    frame.render_widget(
-        Paragraph::new(art.to_vec()).alignment(Alignment::Left),
-        target,
-    );
 }
 
 fn draw_language_step(frame: &mut Frame, app: &App, area: Rect) {

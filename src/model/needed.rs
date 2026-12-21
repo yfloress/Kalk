@@ -98,6 +98,17 @@ impl NeededGrade {
     }
 }
 
+/// Drop floating-point noise around a whole number. Needed grades are shown
+/// rounded up, so 69.0000001 would otherwise ask for a point too many.
+pub(super) fn without_noise(grade: f64) -> f64 {
+    let whole = grade.round();
+    if (grade - whole).abs() < 1e-6 {
+        whole
+    } else {
+        grade
+    }
+}
+
 impl Course {
     // =========================================================================
     // Needed Grade
@@ -385,6 +396,7 @@ impl Course {
     /// non-finite or unreachable (> [`MAX_GRADE`]) → failure, already satisfied
     /// (<= 0) → success, otherwise a warning carrying the value.
     fn classify_needed(needed: f64) -> NeededGrade {
+        let needed = without_noise(needed);
         if !needed.is_finite() {
             NeededGrade::failure(None)
         } else if needed <= 0.0 {

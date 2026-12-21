@@ -23,9 +23,7 @@
 
 use crate::app::{App, InputField};
 use crate::i18n::Messages;
-use crate::model::{
-    Course, CourseGradeResult, GlobalExamPolicy, MAX_GRADE, NeededGradeStatus, WeightValidation,
-};
+use crate::model::{Course, GlobalExamPolicy, MAX_GRADE, NeededGradeStatus, WeightValidation};
 
 /// Truncate a grade to 1 decimal place (towards zero) so the displayed value
 /// never implies a higher integer rounding than what actually happens.
@@ -37,6 +35,18 @@ fn trunc_1dp(v: f64) -> f64 {
     let t = (v * 10.0).floor() / 10.0;
     // Avoid IEEE 754 negative zero in display
     if t == 0.0 { 0.0 } else { t }
+}
+
+/// Cut `s` to `width` characters, marking the cut with an ellipsis.
+pub(super) fn truncate(s: &str, width: usize) -> String {
+    if s.chars().count() <= width {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(width.saturating_sub(1)).collect();
+    if width > 0 {
+        out.push('\u{2026}');
+    }
+    out
 }
 
 /// Format a grade truncated to 1 decimal place for display.
@@ -80,7 +90,7 @@ pub(crate) fn draw_scrollbar(
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{
         Block, Borders, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
@@ -220,6 +230,19 @@ pub fn focused_border_style(is_focused: bool) -> Style {
     } else {
         Style::default().fg(t.border_unfocused)
     }
+}
+
+/// Create a centred rectangle for content of a known height, so a short
+/// terminal cannot squeeze it the way a percentage does.
+pub fn centered_rows(percent_x: u16, rows: u16, r: Rect) -> Rect {
+    let width = (r.width * percent_x / 100).max(50).min(r.width);
+    let height = rows.min(r.height);
+    Rect::new(
+        r.x + (r.width - width) / 2,
+        r.y + (r.height - height) / 2,
+        width,
+        height,
+    )
 }
 
 /// Create a centred rectangle inside `r` using percentage-based sizing.
@@ -519,168 +542,6 @@ pub fn draw_course_help_overlay(frame: &mut Frame, m: &Messages) {
 // =============================================================================
 // Formatting Functions
 // =============================================================================
-
-/// Compute the display line and accent colour for the course average widget.
-///
-/// Returns a `Line` whose label prefix (e.g. "Actual: ") is rendered in the
-/// neutral primary-text colour and whose value portion carries the pass/fail
-/// status colour, so the panel never reads as fully red/green on a single
-/// outcome.  The accompanying `Color` is the panel accent (used for the
-/// border) and matches the value colour.
-pub fn format_course_average(
-    course: &Course,
-    grade_result: &CourseGradeResult,
-    m: &Messages,
-    use_nerd_fonts: bool,
-) -> (Line<'static>, Color) {
-    let t = theme();
-    let (text, color) = format_course_average_raw(course, grade_result, m, use_nerd_fonts);
-
-    // Split on the first "{label}: " prefix so the descriptive label stays in
-    // neutral text and only the value carries the status colour.
-    let prefix = format!("{}: ", m.current);
-    let line = if let Some(rest) = text.strip_prefix(&prefix) {
-        Line::from(vec![
-            Span::styled(prefix, Style::default().fg(t.text_primary)),
-            Span::styled(rest.to_string(), Style::default().fg(color)),
-        ])
-    } else {
-        // No "Actual: " prefix (e.g. the "no grades yet" branch) — leave the
-        // whole line in the panel accent colour.
-        Line::from(Span::styled(text, Style::default().fg(color)))
-    };
-    (line, color)
-}
-
-/// Internal helper that builds the raw text + accent colour.  Kept private so
-/// the public [`format_course_average`] can return styled spans without every
-/// branch having to know about ratatui types.
-fn format_course_average_raw(
-    course: &Course,
-    grade_result: &CourseGradeResult,
-    m: &Messages,
-    use_nerd_fonts: bool,
-) -> (String, Color) {
-    let t = theme();
-    let ic = icons(use_nerd_fonts);
-
-    // No evaluations at all → show "no grades yet" regardless of rules/global
-    if !course.has_evaluations() {
-        return (m.no_grades_yet.to_string(), t.text_muted);
-    }
-
-    if let Some(ref cat_name) = grade_result.overridden_by {
-        // FailCourse overrides produce grade 0 which is never passing —
-        // show as failed (red ✗ glyph) plus the offending category, instead of
-        // "capped by" in magenta.
-        if !course.is_passing_grade(grade_result.grade) {
-            let text = format!(
-                "{}: {} -> {:.0} {}{}",
-                m.current,
-                fmt_grade(grade_result.grade),
-                Course::round_grade(grade_result.grade),
-                ic.failed,
-                cat_name
-            );
-            (text, t.status_fail)
-        } else {
-            let text = format!(
-                "{}: {} ({} {})",
-                m.current,
-                fmt_grade(grade_result.grade),
-                m.grade_capped_by,
-                cat_name
-            );
-            (text, t.status_fail)
-        }
-    } else if grade_result.needs_global {
-        if let Some(after) = grade_result.grade_after_global {
-            // Global exam has been taken — show result
-            let rounded = Course::round_grade(after);
-            let status = if course.is_passing_grade(after) {
-                ic.passed
-            } else {
-                ic.failed
-            };
-            let text = format!(
-                "{}: {} · {}: {} -> {:.0} {}",
-                m.current,
-                fmt_grade(grade_result.grade),
-                m.global_result,
-                fmt_grade(after),
-                rounded,
-                status
-            );
-            let color = if course.is_passing_grade(after) {
-                t.status_pass
-            } else {
-                t.status_fail
-            };
-            (text, color)
-        } else {
-            // Needs global but hasn't taken it yet — show needed grade
-            let needed = course.needed_global_grade();
-            let impossible = matches!(needed.status, NeededGradeStatus::Failure);
-
-            if impossible {
-                // Cannot pass even with a perfect global — show as failed
-                let rounded = Course::round_grade(grade_result.grade);
-                let text = format!(
-                    "{}: {} -> {:.0} {}",
-                    m.current,
-                    fmt_grade(grade_result.grade),
-                    rounded,
-                    ic.failed
-                );
-                (text, t.status_fail)
-            } else {
-                let needed_hint = match needed.status {
-                    NeededGradeStatus::Warning => {
-                        if let Some(v) = needed.value {
-                            format!(" · {}: {:.0}", m.global_needed, v.ceil())
-                        } else {
-                            String::new()
-                        }
-                    }
-                    _ => String::new(),
-                };
-                let text = format!(
-                    "{}: {} · {}{}",
-                    m.current,
-                    fmt_grade(grade_result.grade),
-                    m.needs_global,
-                    needed_hint
-                );
-                (text, t.status_override)
-            }
-        }
-    } else {
-        match course.current_grade() {
-            Some(grade) => {
-                let rounded = Course::round_grade(grade);
-                let status = if course.is_passing_grade(grade) {
-                    ic.passed
-                } else {
-                    ic.failed
-                };
-                let text = format!(
-                    "{}: {} -> {:.0} {}",
-                    m.current,
-                    fmt_grade(grade),
-                    rounded,
-                    status
-                );
-                let color = if course.is_passing_grade(grade) {
-                    t.status_pass
-                } else {
-                    t.status_fail
-                };
-                (text, color)
-            }
-            None => (m.no_grades_yet.to_string(), t.text_muted),
-        }
-    }
-}
 
 /// Format course status message (used in the courses panel list items).
 pub fn format_course_status(course: &Course, m: &Messages, use_nerd_fonts: bool) -> String {

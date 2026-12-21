@@ -106,12 +106,16 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App)
 
     let mut transitions = ui::Transitions::default();
     loop {
+        let motion = transitions.begin_frame(app);
         terminal.draw(|frame| {
-            ui::draw(frame, app);
+            ui::draw(frame, app, &motion);
             transitions.render(frame, app);
         })?;
 
-        if events::handle_events(app, transitions.poll_interval())? {
+        if events::handle_events(app, transitions.next_frame_in())? {
+            transitions.finish();
+        }
+        if app.should_quit {
             break;
         }
 

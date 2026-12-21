@@ -57,6 +57,7 @@ la pena saber:
 | Tecla | Hace |
 |-------|------|
 | `n` / `Enter` / `d` | Nuevo, editar, eliminar |
+| `0`-`9` sobre una evaluación | Escribir su nota al instante |
 | `s` | Simular notas; otra `s` deja todo como estaba |
 | `h` | Semestres y dashboard |
 | `e` / `i` en Home | Exportar / importar todo |
@@ -64,7 +65,7 @@ la pena saber:
 | `Tab` / `Shift+Tab` en formularios | Campo siguiente / anterior |
 | `←` / `→`, `Home` / `End` en campos de texto | Mover el cursor de edición |
 
-Los formularios largos se desplazan para mantener visible el campo activo. La importación incluye un editor de JSON: `F2` abre la revisión y `F3` vuelve al prompt. Las transiciones breves se pueden desactivar en Ajustes (`S`).
+Los formularios largos se desplazan para mantener visible el campo activo. La importación incluye un editor de JSON: `F2` abre la revisión y `F3` vuelve al prompt. Las animaciones se pueden desactivar en Ajustes (`S`).
 
 ## Contribuir
 

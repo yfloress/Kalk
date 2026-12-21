@@ -22,25 +22,11 @@
 //! evaluations. Extracted from `forms.rs` to keep file sizes manageable.
 
 use crate::i18n::Language;
-use crate::model::{Evaluation, GlobalExamPolicy, MAX_GRADE, MIN_GRADE};
+use crate::model::{Evaluation, GlobalExamPolicy};
 use crate::persistence;
 
+use super::numbers::format_grade;
 use super::{App, Focus, InputField, Screen};
-
-/// Parse a decimal string that may use comma as the decimal separator.
-fn parse_decimal(s: &str) -> Result<f64, std::num::ParseFloatError> {
-    s.trim().replace(',', ".").parse::<f64>()
-}
-
-/// Format a grade for display in form fields.
-fn format_grade(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-9 {
-        format!("{:.0}", v)
-    } else {
-        let s = format!("{:.2}", v);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
 
 impl App {
     // =========================================================================
@@ -319,19 +305,18 @@ impl App {
             return;
         }
 
-        let trimmed = self.edit_global_grade.trim().to_string();
+        let Ok(grade) = self.read_percent(InputField::Grade, &self.edit_global_grade.clone())
+        else {
+            return;
+        };
         // Snapshot for undo (before applying the new global grade).
         self.push_undo();
         let Some(course) = self.courses_mut().get_mut(idx) else {
             self.screen = Screen::Main;
             return;
         };
-        if trimmed.is_empty() {
-            // Empty input clears the global grade
-            course.global_exam_grade = None;
-        } else if let Ok(grade) = parse_decimal(&trimmed) {
-            course.global_exam_grade = Some(grade.clamp(MIN_GRADE, MAX_GRADE));
-        }
+        // Empty input clears the global grade
+        course.global_exam_grade = grade;
 
         // Auto-detect target category for ReplacesWorstGrade if not set
         if course.global_policy == GlobalExamPolicy::ReplacesWorstGrade
@@ -487,6 +472,15 @@ impl App {
     pub fn show_help(&mut self) {
         self.return_screen = self.screen.clone();
         self.screen = Screen::Help;
+        self.help_scroll = 0;
+    }
+
+    /// Scroll the help overlay, clamped to the last row that fills it.
+    pub fn scroll_help(&mut self, delta: i32, max_scroll: u16) {
+        let current = i32::from(self.help_scroll.min(max_scroll));
+        self.help_scroll = current
+            .saturating_add(delta)
+            .clamp(0, i32::from(max_scroll)) as u16;
     }
 
     /// Close the help overlay and return to wherever it was opened from.

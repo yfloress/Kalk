@@ -25,7 +25,10 @@
 
 mod attendance_popup;
 mod backup_popup;
+mod big_number;
 mod course_category_forms;
+mod course_summary;
+mod empty_state;
 mod eval_popups;
 mod form_view;
 mod help_popup;
@@ -34,6 +37,7 @@ mod home;
 mod home_metrics;
 pub(crate) mod icons;
 pub(crate) mod keyhints;
+mod owl;
 pub(crate) mod panels;
 mod popups;
 mod popups_import;
@@ -43,19 +47,19 @@ mod surfaces;
 pub(crate) mod theme;
 mod transitions;
 mod welcome;
-pub use transitions::Transitions;
+mod wordmark;
+pub(crate) use help_popup::help_max_scroll;
+pub use transitions::{Motion, Transitions};
 
 use crate::app::{App, Focus, Screen};
-use crate::model::{
-    Course, CourseOutcome, GlobalExamPolicy, MAX_GRADE, NeededGradeStatus, WeightValidation,
-};
+use crate::model::{Course, CourseOutcome, GlobalExamPolicy, MAX_GRADE, NeededGradeStatus};
 use attendance_popup::draw_attendance_popup;
 use course_category_forms::{draw_category_popup, draw_course_popup};
+use course_summary::{draw_course_summary, summary_height};
+use empty_state::draw_empty_state;
 use eval_popups::{draw_bulk_add_popup, draw_evaluation_popup, draw_global_grade_popup};
 use help_popup::draw_help_popup;
-use helpers::{
-    draw_scrollbar, focused_border_style, format_course_average, format_weight_validation,
-};
+use helpers::{draw_scrollbar, focused_border_style, truncate};
 use home::{draw_delete_semester_popup, draw_semester_popup};
 use icons::icons;
 use panels::{draw_evaluations_panel, draw_footer};
@@ -67,10 +71,10 @@ pub(crate) use popups_import::import_preview_max_scroll;
 use popups_import::{draw_import_paste, draw_import_preview, draw_import_prompt};
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Layout, Margin, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, List, ListItem, ListState},
 };
 use settings_popup::draw_settings_popup;
 use theme::theme;
@@ -82,10 +86,11 @@ mod tests;
 // Main Draw
 // =============================================================================
 
-/// Main UI rendering function.
-pub fn draw(frame: &mut Frame, app: &App) {
+/// Main UI rendering function. `motion` carries what is still moving; at rest
+/// it is empty and `app` is drawn as it is.
+pub fn draw(frame: &mut Frame, app: &App, motion: &Motion) {
     if matches!(app.screen, Screen::Welcome | Screen::WelcomeFonts) {
-        welcome::draw_welcome(frame, app, app.screen == Screen::WelcomeFonts);
+        welcome::draw_welcome(frame, app, motion, app.screen == Screen::WelcomeFonts);
         return;
     }
 
@@ -110,7 +115,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 | Screen::ImportBackup
         )
     {
-        home::draw_home(frame, app);
+        home::draw_home(frame, app, motion);
         match &app.screen {
             Screen::EditingSemester { is_new } => draw_semester_popup(frame, app, *is_new),
             Screen::ConfirmDeleteSemester => draw_delete_semester_popup(frame, app),
@@ -124,62 +129,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
         return;
     }
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(0),
-            Constraint::Length(panels::footer_height(app, frame.area())),
-        ])
-        .split(frame.area());
-
-    // Main area: 3-column layout for Course -> Category -> Evaluation hierarchy.
-    // The courses panel always uses the compact single-line layout.
-    let ic = icons(app.use_nerd_fonts);
-    let m = app.messages();
-
-    let highlight_len = ic.highlight.chars().count() as u16;
-    let max_name_len = app
-        .courses()
-        .iter()
-        .map(|c| c.name.chars().count() as u16)
-        .max()
-        .unwrap_or(4);
-
-    // Minimum width = title text so it never gets clipped.
-    // Title: " {icon}Courses (N) " + 2 border columns.
-    let title_width = {
-        let count_digits = if app.courses().is_empty() {
-            1
-        } else {
-            (app.courses().len() as f64).log10().floor() as u16 + 1
-        };
-        // " " + icon + label + " (" + digits + ") " + borders
-        1 + ic.course.chars().count() as u16
-            + m.courses.chars().count() as u16
-            + 2
-            + count_digits
-            + 2
-            + 2
-    };
-
-    // Compact courses column: accent(2) + name + space + grade(3) + chip(6 max
-    // for " 99/99") + borders(2) + highlight + pad(1).
-    let needed = 2 + max_name_len + 1 + 3 + 6 + 2 + highlight_len + 1;
-    let courses_constraint = Constraint::Length(needed.max(title_width).clamp(12, 38));
-
-    let main_chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            courses_constraint,
-            Constraint::Percentage(45),
-            Constraint::Min(0),
-        ])
-        .split(chunks[0]);
-
-    draw_courses_panel(frame, app, main_chunks[0]);
-    draw_categories_panel(frame, app, main_chunks[1]);
-    draw_evaluations_panel(frame, app, main_chunks[2]);
-    draw_footer(frame, app, chunks[1]);
+    let areas = main_areas(app, frame.area());
+    draw_courses_panel(frame, app, areas.courses);
+    draw_categories_panel(frame, app, motion, areas.categories);
+    draw_evaluations_panel(frame, app, areas.evaluations);
+    draw_footer(frame, app, areas.footer);
 
     // Draw popups on top
     match &app.screen {
@@ -211,99 +165,137 @@ pub fn draw(frame: &mut Frame, app: &App) {
 }
 
 // =============================================================================
+// Main Layout
+// =============================================================================
+
+/// Where each part of the main screen goes.
+struct MainAreas {
+    courses: Rect,
+    categories: Rect,
+    evaluations: Rect,
+    footer: Rect,
+}
+
+/// Three columns for the Course -> Category -> Evaluation hierarchy, over the
+/// footer.
+fn main_areas(app: &App, area: Rect) -> MainAreas {
+    let rows = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(panels::footer_height(app, area)),
+    ])
+    .split(area);
+
+    // The courses take what their longest row needs, but never so much that
+    // the other two columns stop being readable.
+    let title_width = courses_title(app).chars().count() as u16 + 2;
+    let longest = app
+        .courses()
+        .iter()
+        .map(|course| CourseRow::new(course).full_width())
+        .max()
+        .unwrap_or(0) as u16;
+    let highlight = icons(app.use_nerd_fonts).highlight.chars().count() as u16;
+    let courses = (longest + highlight + 2)
+        .max(title_width)
+        .clamp(12, 38)
+        .min((area.width * 3 / 10).max(title_width));
+
+    let columns = Layout::horizontal([
+        Constraint::Length(courses),
+        Constraint::Fill(3),
+        Constraint::Fill(2),
+    ])
+    .split(rows[0]);
+    MainAreas {
+        courses: columns[0],
+        categories: columns[1],
+        evaluations: columns[2],
+        footer: rows[1],
+    }
+}
+
+/// The two columns that show the selected course.
+fn course_panels(app: &App, area: Rect) -> Rect {
+    let areas = main_areas(app, area);
+    areas.categories.union(areas.evaluations)
+}
+
+/// The summary block of the selected course, when there is one.
+fn summary_area(app: &App, area: Rect) -> Option<Rect> {
+    app.current_course()?;
+    let column = main_areas(app, area).categories;
+    Some(Rect {
+        height: summary_height(column).min(column.height),
+        ..column
+    })
+}
+
+// =============================================================================
 // Panel Drawing
 // =============================================================================
 
-/// One muted line summarising where the course can still end up: the ceiling
-/// if everything left is aced, the distance to passing, and how much of the
-/// grade is still undecided.
-fn outlook_line(course: &Course, m: &crate::i18n::Messages) -> Line<'static> {
-    let t = theme();
-    let mut spans: Vec<Span<'static>> = Vec::new();
+fn courses_title(app: &App) -> String {
+    let ic = icons(app.use_nerd_fonts);
+    let m = app.messages();
+    format!(" {}{} ({}) ", ic.course, m.courses, app.courses().len())
+}
 
-    let push = |spans: &mut Vec<Span<'static>>, label: &str, value: String, color| {
-        if !spans.is_empty() {
-            spans.push(Span::styled(
-                "  \u{b7}  ",
-                Style::default().fg(t.text_muted),
-            ));
+/// The texts of one row in the courses panel.
+struct CourseRow<'a> {
+    name: &'a str,
+    grade: String,
+    /// Graded evaluations out of all of them; empty without any.
+    progress: String,
+}
+
+impl<'a> CourseRow<'a> {
+    /// Accent bar shown before each course.
+    const ACCENT: &'static str = "\u{258E} ";
+
+    fn new(course: &'a Course) -> Self {
+        let graded: usize = course.categories.iter().map(|c| c.graded_count()).sum();
+        let total: usize = course.categories.iter().map(|c| c.evaluations.len()).sum();
+        Self {
+            name: &course.name,
+            grade: match course.final_grade() {
+                Some(grade) => format!(" {:.0}", Course::round_grade(grade)),
+                None => " -".to_string(),
+            },
+            progress: if total > 0 {
+                format!(" {graded}/{total}")
+            } else {
+                String::new()
+            },
         }
-        spans.push(Span::styled(
-            format!("{} ", label),
-            Style::default().fg(t.text_muted),
-        ));
-        spans.push(Span::styled(value, Style::default().fg(color)));
-    };
-
-    if let Some(best) = course.best_case_grade() {
-        let color = if course.is_unrecoverable() {
-            t.status_fail
-        } else {
-            t.status_info
-        };
-        push(
-            &mut spans,
-            m.metric_ceiling,
-            format!("{:.0}", Course::round_grade(best)),
-            color,
-        );
     }
 
-    if let Some(margin) = course.margin() {
-        let color = if margin >= 0.0 {
-            t.status_pass
-        } else {
-            t.status_fail
-        };
-        push(
-            &mut spans,
-            m.metric_margin,
-            format!("{:+.0}", margin),
-            color,
-        );
+    fn full_width(&self) -> usize {
+        [Self::ACCENT, self.name, &self.grade, &self.progress]
+            .iter()
+            .map(|part| part.chars().count())
+            .sum()
     }
 
-    if course.has_evaluations() {
-        push(
-            &mut spans,
-            m.metric_in_play,
-            format!("{:.0}%", course.pending_weight()),
-            t.text_secondary,
-        );
+    /// Fit the row in `width`: the progress goes first, then the end of the
+    /// name. The grade always stays.
+    fn fit(mut self, width: usize) -> (String, String, String) {
+        if self.full_width() > width {
+            self.progress.clear();
+        }
+        let excess = self.full_width().saturating_sub(width);
+        let name_width = self.name.chars().count().saturating_sub(excess);
+        (truncate(self.name, name_width), self.grade, self.progress)
     }
-
-    if course.attendance.is_tracked()
-        && let Some(percent) = course.attendance.percent()
-    {
-        let color = if course.attendance.is_below_requirement() {
-            t.status_fail
-        } else {
-            t.text_secondary
-        };
-        push(
-            &mut spans,
-            m.attendance_title,
-            format!("{:.0}%", percent),
-            color,
-        );
-    }
-
-    if course.is_unrecoverable() {
-        spans.push(Span::styled(
-            format!("  \u{b7}  {}", m.metric_lost),
-            Style::default().fg(t.status_fail),
-        ));
-    }
-
-    Line::from(spans)
 }
 
 fn draw_courses_panel(frame: &mut Frame, app: &App, area: Rect) {
-    let m = app.messages();
     let t = theme();
     let ic = icons(app.use_nerd_fonts);
     let is_focused = app.focus == Focus::Courses;
     let border_style = focused_border_style(is_focused);
+    let row_width = usize::from(area.width)
+        .saturating_sub(2)
+        .saturating_sub(ic.highlight.chars().count());
 
     let items: Vec<ListItem> = app
         .courses()
@@ -318,38 +310,18 @@ fn draw_courses_panel(frame: &mut Frame, app: &App, area: Rect) {
                 CourseOutcome::PendingGlobal => t.status_override,
             };
 
-            // Coloured accent bar shown before each course so the user can
-            // scan the list and see pass/fail/no-data status at a glance.
-            let accent = Span::styled("\u{258E} ", Style::default().fg(true_color));
-
-            // Progress chip — "graded/total" across every category of the
-            // course.  Lets the user see how far through the semester each
-            // course is without having to open it.
-            let graded_count: usize = c.categories.iter().map(|cat| cat.graded_count()).sum();
-            let total_count: usize = c.categories.iter().map(|cat| cat.evaluations.len()).sum();
-
-            // Single line — "NAME GRADE X/Y" with colour-coded grade and a
-            // muted progress chip.
-            let short_grade = match c.final_grade() {
-                Some(grade) => format!(" {:.0}", Course::round_grade(grade)),
-                None => " -".to_string(),
-            };
-            let mut spans = vec![
-                accent,
-                Span::styled(&c.name, Style::default().add_modifier(Modifier::BOLD)),
-                Span::styled(short_grade, Style::default().fg(true_color)),
+            let (name, grade, progress) = CourseRow::new(c).fit(row_width);
+            let spans = vec![
+                Span::styled(CourseRow::ACCENT, Style::default().fg(true_color)),
+                Span::styled(name, Style::default().add_modifier(Modifier::BOLD)),
+                Span::styled(grade, Style::default().fg(true_color)),
+                Span::styled(progress, Style::default().fg(muted)),
             ];
-            if total_count > 0 {
-                spans.push(Span::styled(
-                    format!(" {}/{}", graded_count, total_count),
-                    Style::default().fg(muted),
-                ));
-            }
             ListItem::new(Line::from(spans))
         })
         .collect();
 
-    let title = format!(" {}{} ({}) ", ic.course, m.courses, app.courses().len());
+    let title = courses_title(app);
     let list = List::new(items)
         .block(
             Block::default()
@@ -369,6 +341,9 @@ fn draw_courses_panel(frame: &mut Frame, app: &App, area: Rect) {
     state.select(app.selected_course);
 
     frame.render_stateful_widget(list, area, &mut state);
+    if app.courses().is_empty() {
+        draw_empty_state(frame, area.inner(Margin::new(1, 1)), &[], &[]);
+    }
     // The state's offset is known only after rendering; the scrollbar then
     // marks how far into the course list the window sits.
     draw_scrollbar(
@@ -380,7 +355,7 @@ fn draw_courses_panel(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn draw_categories_panel(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_categories_panel(frame: &mut Frame, app: &App, motion: &Motion, area: Rect) {
     let m = app.messages();
     let t = theme();
     let ic = icons(app.use_nerd_fonts);
@@ -393,81 +368,21 @@ fn draw_categories_panel(frame: &mut Frame, app: &App, area: Rect) {
             .borders(Borders::ALL)
             .border_type(t.border_type)
             .border_style(border_style);
-        let paragraph = Paragraph::new(m.select_course_to_view)
-            .block(block)
-            .wrap(Wrap { trim: true });
-        frame.render_widget(paragraph, area);
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        draw_empty_state(
+            frame,
+            inner,
+            &[m.empty_courses, m.empty_courses_detail],
+            &[("n", m.new), ("h", m.home_open)],
+        );
         return;
     };
 
-    // Split area for header info, course average, and category list
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3), // Header: passing grade and weight check
-            Constraint::Length(4), // Course average, then the outlook under it
-            Constraint::Min(0),    // Category list
-        ])
+    let chunks = Layout::vertical([Constraint::Length(summary_height(area)), Constraint::Min(0)])
         .split(area);
-
-    // Course info header with weight validation
-    let validation = course.validate_weights();
-    let validation_color = match &validation {
-        WeightValidation::Valid => t.status_pass,
-        WeightValidation::Under(_) => t.status_warn,
-        WeightValidation::Over(_) => t.status_fail,
-        WeightValidation::Empty => t.text_muted,
-    };
-
-    let validation_msg = format_weight_validation(&validation, m);
-    let weights_text = match validation {
-        WeightValidation::Valid => {
-            format!("{:.0}% {}", course.total_weight().abs(), validation_msg)
-        }
-        _ => validation_msg,
-    };
-    let label = Style::default().fg(t.text_muted);
-    let header_line = Line::from(vec![
-        Span::styled(format!("{} ", m.header_passes_with), label),
-        Span::styled(
-            format!("{:.0}", course.passing_grade),
-            Style::default().fg(t.text_primary),
-        ),
-        Span::styled(format!("  \u{b7}  {} ", m.header_weights), label),
-        Span::styled(weights_text, Style::default().fg(validation_color)),
-    ]);
-
-    let header = Paragraph::new(header_line)
-        .alignment(Alignment::Center)
-        .block(
-            Block::default()
-                .title(format!(" {} ", course.name))
-                .borders(Borders::ALL)
-                .border_type(t.border_type)
-                .border_style(border_style),
-        );
-    frame.render_widget(header, chunks[0]);
-
-    // Course total average with pass/fail status, rule overrides, and needs_global.
-    // The line carries per-span colours so the descriptive label stays neutral
-    // and only the value portion turns red/green.  The title is forced to the
-    // primary text colour so it doesn't inherit the accent from the paragraph.
+    draw_course_summary(frame, app, course, motion, area);
     let grade_result = course.compute_grade();
-    let (avg_line, avg_color) = format_course_average(course, &grade_result, m, app.use_nerd_fonts);
-    let avg_title = Line::from(Span::styled(
-        format!(" {} ", m.course_average),
-        Style::default().fg(t.text_primary),
-    ));
-    let avg_block = Block::default()
-        .title(avg_title)
-        .borders(Borders::ALL)
-        .border_type(t.border_type)
-        .border_style(Style::default().fg(avg_color));
-    // Where the course can still end up, under the grade it starts from. The
-    // average is the floor, so without this the ceiling is only visible from
-    // the Home dashboard, one level away from the course in view.
-    let avg_widget = Paragraph::new(vec![avg_line, outlook_line(course, m)]).block(avg_block);
-    frame.render_widget(avg_widget, chunks[1]);
 
     // Category list — use grade_result to show failed minimums and eval violations
     let passing_grade = course.passing_grade;
@@ -631,7 +546,7 @@ fn draw_categories_panel(frame: &mut Frame, app: &App, area: Rect) {
             match needed.status {
                 NeededGradeStatus::Warning => needed
                     .value
-                    .map(|v| format!(" · {}: {:.0}", m.global_needed, v.ceil()))
+                    .map(|v| format!(" · {} {:.0}", m.need, v.ceil()))
                     .unwrap_or_default(),
                 NeededGradeStatus::Failure => needed
                     .value
@@ -678,7 +593,7 @@ fn draw_categories_panel(frame: &mut Frame, app: &App, area: Rect) {
             Span::styled(global_policy_hint, Style::default().fg(muted)),
         ];
         let avg_spans = vec![
-            Span::raw(format!("    {}: ", m.grade)),
+            Span::raw(format!("    {}: ", m.metric_global)),
             Span::styled(global_grade_text, Style::default().fg(global_color)),
             Span::styled(
                 format!(" · {}{}", progress, needed_hint),
@@ -708,17 +623,29 @@ fn draw_categories_panel(frame: &mut Frame, app: &App, area: Rect) {
         )
         .highlight_symbol(ic.highlight);
 
+    if visible_count == 0 {
+        frame.render_widget(list, chunks[1]);
+        let key = if is_focused {
+            ("n", m.new_category)
+        } else {
+            ("l", m.categories)
+        };
+        let inner = chunks[1].inner(Margin::new(1, 1));
+        draw_empty_state(frame, inner, &[m.empty_categories], &[key]);
+        return;
+    }
+
     let mut state = ListState::default();
     state.select(app.selected_category);
 
-    frame.render_stateful_widget(list, chunks[2], &mut state);
+    frame.render_stateful_widget(list, chunks[1], &mut state);
     // Category entries are two rows each, so the scrollbar counts rows, not
     // items — double both item counts to keep the units consistent.
     draw_scrollbar(
         frame,
-        chunks[2],
+        chunks[1],
         visible_count * 2,
-        chunks[2].height.saturating_sub(2) as usize,
+        chunks[1].height.saturating_sub(2) as usize,
         state.offset() * 2,
     );
 }

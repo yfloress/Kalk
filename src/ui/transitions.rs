@@ -15,79 +15,337 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0.html>.
 //
 
-//! Rendering-only transition state, independent from saved application data.
+//! Rendering-only motion, independent from saved application data.
+//!
+//! Each frame compares the state with the one drawn before, and what changed
+//! decides what moves. Any key ends whatever is still running, so motion never
+//! stands between the user and the app. At rest nothing moves but the light on
+//! the wordmark, which sleeps between one pass and the next.
+
+use std::time::{Duration, Instant};
+
+use ratatui::{Frame, buffer::Buffer, layout::Rect, style::Color};
+use tachyonfx::{CellFilter, Effect, Interpolation, fx, pattern::SweepPattern};
+use uuid::Uuid;
 
 use super::theme::theme;
-use crate::app::{App, Screen};
-use ratatui::{Frame, buffer::Buffer, layout::Rect, style::Color};
-use std::time::{Duration, Instant};
-use tachyonfx::{Effect, Interpolation, fx};
+use super::{course_panels, summary_area};
+use crate::app::{App, Screen, StatusSeverity};
+use crate::model::{Course, PathToPass};
+
+const FRAME: Duration = Duration::from_millis(16);
+/// How long the grade takes to travel to its new value.
+const GRADE_TRAVEL: Duration = Duration::from_millis(300);
+/// How long the points gained or lost stay on screen.
+const GAIN_SHOWN: Duration = Duration::from_millis(1800);
+
+/// How long the light takes to cross the wordmark, and how often it does.
+const SHINE: Duration = Duration::from_millis(1400);
+const SHINE_EVERY: Duration = Duration::from_secs(7);
+/// Frames of the light: slow enough not to need all of [`FRAME`]'s.
+const SHINE_FRAME: Duration = Duration::from_millis(33);
+
+/// A secured course is worth two hops: up, down, up, down.
+const HOP_STEP: Duration = Duration::from_millis(170);
+const HOP_STEPS: u32 = 4;
+
+/// Values that differ from the application state while something moves.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Motion {
+    /// Grade to draw instead of the real one, on its way there.
+    pub grade: Option<f64>,
+    /// Points the last change was worth.
+    pub gain: Option<f64>,
+    /// The owl is in the air.
+    pub hopping: bool,
+    /// How far the light has crossed the wordmark, from 0 to 1.
+    pub shine: Option<f64>,
+}
+
+/// What just happened, and so what to animate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cue {
+    Welcome,
+    Home,
+    Popup,
+    CourseSwitched,
+    CourseSecured,
+    SimulationToggled,
+    InputRejected,
+}
+
+/// The selected course as last drawn.
+#[derive(Debug, Clone, Copy)]
+struct SeenCourse {
+    id: Uuid,
+    grade: Option<f64>,
+    secured: bool,
+}
+
+impl SeenCourse {
+    fn new(course: &Course) -> Self {
+        Self {
+            id: course.id,
+            grade: course.final_grade(),
+            secured: course.path_to_pass() == PathToPass::Secured,
+        }
+    }
+}
+
+/// A grade on its way from one value to another.
+#[derive(Debug, Clone, Copy)]
+struct GradeChange {
+    from: f64,
+    to: f64,
+    elapsed: Duration,
+}
+
+impl GradeChange {
+    fn motion(&self) -> Motion {
+        let progress = self.elapsed.as_secs_f64() / GRADE_TRAVEL.as_secs_f64();
+        let eased = 1.0 - (1.0 - progress.min(1.0)).powi(2);
+        Motion {
+            grade: Some(self.from + (self.to - self.from) * eased),
+            gain: Some(self.to - self.from),
+            ..Motion::default()
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Transitions {
-    previous: Option<Screen>,
-    effect: Option<(Effect, Rect)>,
+    screen: Option<Screen>,
+    course: Option<SeenCourse>,
+    simulating: bool,
+    status_since: Option<Instant>,
     last_frame: Option<Instant>,
+    /// Time since the previous frame, for the effects already running.
+    elapsed: Duration,
     /// Last frame as drawn, before any effect, to find what a popup covers.
     last_buffer: Option<Buffer>,
+    cues: Vec<Cue>,
+    effects: Vec<(Effect, Rect)>,
+    grade: Option<GradeChange>,
+    /// Time since the owl started hopping.
+    hop: Option<Duration>,
+    /// Time since the light last set off, while the wordmark is on screen.
+    shine: Option<Duration>,
 }
 
 impl Transitions {
-    pub fn render(&mut self, frame: &mut Frame, app: &App) {
+    /// Notice what changed since the last frame. Call before drawing: the
+    /// result goes into [`super::draw`].
+    pub fn begin_frame(&mut self, app: &App) -> Motion {
         let now = Instant::now();
         let elapsed = self
             .last_frame
             .replace(now)
             .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
-        self.advance(frame, app, elapsed);
+        self.advance(app, elapsed)
     }
 
-    fn advance(&mut self, frame: &mut Frame, app: &App, elapsed: Duration) {
-        let drawn = frame.buffer_mut().clone();
-        let previous_buffer = self.last_buffer.replace(drawn);
-        let t = theme();
-        let enabled = app.animations && !matches!(t.text_primary, Color::Indexed(_));
-        let changed = self.previous.as_ref() != Some(&app.screen);
-        let entering = changed && self.previous.is_some();
-        if changed {
-            self.previous = Some(app.screen.clone());
-            self.effect = None;
+    fn advance(&mut self, app: &App, elapsed: Duration) -> Motion {
+        self.elapsed = elapsed;
+        if let Some(change) = &mut self.grade {
+            change.elapsed += elapsed;
         }
-        if !enabled {
-            self.effect = None;
-            return;
+        if self.grade.is_some_and(|c| c.elapsed >= GAIN_SHOWN) {
+            self.grade = None;
         }
-        if entering
-            && !matches!(
-                app.screen,
-                Screen::Main | Screen::Home | Screen::Welcome | Screen::WelcomeFonts
-            )
-        {
-            let area = previous_buffer
-                .and_then(|before| changed_area(&before, frame.buffer_mut()))
-                .unwrap_or(frame.area());
-            self.effect = Some((
-                fx::fade_from_fg(t.text_secondary, (120, Interpolation::QuadOut)),
-                area,
-            ));
+
+        self.shine = matches!(
+            app.screen,
+            Screen::Home | Screen::Welcome | Screen::WelcomeFonts
+        )
+        .then(|| {
+            self.shine
+                .map(|since| since + elapsed)
+                .filter(|since| *since < SHINE_EVERY)
+                .unwrap_or_default()
+        });
+
+        self.hop = self
+            .hop
+            .map(|since| since + elapsed)
+            .filter(|since| *since < HOP_STEP * HOP_STEPS);
+
+        self.notice(app);
+        // The effects blend RGB colours, which the 256-colour palette lacks.
+        if !app.animations || matches!(theme().text_primary, Color::Indexed(_)) {
+            self.finish();
+            self.shine = None;
         }
-        if let Some((effect, area)) = &mut self.effect {
-            let area = area.intersection(frame.area());
-            // Do not consume the time spent waiting for the key that opened the dialog.
-            effect.process(
-                if entering { Duration::ZERO } else { elapsed },
-                frame.buffer_mut(),
-                area,
-            );
-            if effect.done() {
-                self.effect = None;
+        Motion {
+            hopping: self
+                .hop
+                .is_some_and(|since| (since.as_millis() / HOP_STEP.as_millis()).is_multiple_of(2)),
+            shine: self
+                .shine
+                .filter(|elapsed| *elapsed < SHINE)
+                .map(|elapsed| elapsed.as_secs_f64() / SHINE.as_secs_f64()),
+            ..self.grade.map(|c| c.motion()).unwrap_or_default()
+        }
+    }
+
+    /// Compare with what was last seen and queue a cue for each difference.
+    fn notice(&mut self, app: &App) {
+        self.cues.clear();
+        let previous = self.screen.replace(app.screen.clone());
+        let screen_changed = previous.as_ref() != Some(&app.screen);
+        if screen_changed {
+            match app.screen {
+                Screen::Welcome if previous.is_none() => self.cues.push(Cue::Welcome),
+                Screen::Home if matches!(previous, None | Some(Screen::Main)) => {
+                    self.cues.push(Cue::Home);
+                }
+                Screen::Main | Screen::Home | Screen::Welcome | Screen::WelcomeFonts => {}
+                _ if previous.is_some() => self.cues.push(Cue::Popup),
+                _ => {}
             }
         }
+
+        let course = app.current_course().map(SeenCourse::new);
+        let seen = std::mem::replace(&mut self.course, course);
+        if app.screen == Screen::Main
+            && let (Some(seen), Some(course)) = (seen, course)
+        {
+            if seen.id != course.id {
+                self.grade = None;
+                if !screen_changed {
+                    self.cues.push(Cue::CourseSwitched);
+                }
+            } else {
+                self.notice_grade(seen, course);
+            }
+        }
+
+        if std::mem::replace(&mut self.simulating, app.is_simulating()) != app.is_simulating() {
+            self.cues.push(Cue::SimulationToggled);
+        }
+
+        let status_changed =
+            std::mem::replace(&mut self.status_since, app.status_since) != app.status_since;
+        if status_changed
+            && !screen_changed
+            && app.is_text_entry()
+            && app.status_severity == StatusSeverity::Warning
+        {
+            self.cues.push(Cue::InputRejected);
+        }
     }
 
-    pub fn poll_interval(&self) -> Duration {
-        Duration::from_millis(if self.effect.is_some() { 16 } else { 100 })
+    fn notice_grade(&mut self, seen: SeenCourse, course: SeenCourse) {
+        if let (Some(from), Some(to)) = (seen.grade, course.grade)
+            && (to - from).abs() >= 0.05
+        {
+            self.grade = Some(GradeChange {
+                from,
+                to,
+                elapsed: Duration::ZERO,
+            });
+        }
+        if course.secured && !seen.secured {
+            self.cues.push(Cue::CourseSecured);
+            self.hop = Some(Duration::ZERO);
+        }
     }
+
+    /// Start the effects this frame called for and apply the running ones.
+    /// Call after drawing, on the same frame.
+    pub fn render(&mut self, frame: &mut Frame, app: &App) {
+        let previous = self.last_buffer.replace(frame.buffer_mut().clone());
+        for (effect, area) in &mut self.effects {
+            let area = area.intersection(frame.area());
+            effect.process(self.elapsed, frame.buffer_mut(), area);
+        }
+        // What starts now must not be charged for the wait for the key that
+        // started it.
+        for cue in std::mem::take(&mut self.cues) {
+            if let Some((mut effect, area)) = start(cue, app, frame, previous.as_ref()) {
+                effect.process(Duration::ZERO, frame.buffer_mut(), area);
+                self.effects.push((effect, area));
+            }
+        }
+        self.effects.retain(|(effect, _)| !effect.done());
+    }
+
+    /// Jump to the end of everything that is moving.
+    pub fn finish(&mut self) {
+        self.cues.clear();
+        self.effects.clear();
+        self.grade = None;
+        self.hop = None;
+        self.shine = self.shine.map(|since| since.max(SHINE));
+    }
+
+    /// How long the next frame can wait for an event; `None` when nothing is
+    /// moving and only an event can change the screen.
+    pub fn next_frame_in(&self) -> Option<Duration> {
+        if !self.effects.is_empty() {
+            return Some(FRAME);
+        }
+        let grade = self.grade.map(|change| {
+            if change.elapsed < GRADE_TRAVEL {
+                FRAME
+            } else {
+                GAIN_SHOWN.saturating_sub(change.elapsed)
+            }
+        });
+        let shine = self.shine.map(|since| {
+            if since < SHINE {
+                SHINE_FRAME
+            } else {
+                SHINE_EVERY.saturating_sub(since)
+            }
+        });
+        let hop = self.hop.map(|_| SHINE_FRAME);
+        grade.into_iter().chain(shine).chain(hop).min()
+    }
+}
+
+/// The effect for `cue` and the area it covers.
+fn start(
+    cue: Cue,
+    app: &App,
+    frame: &mut Frame,
+    previous: Option<&Buffer>,
+) -> Option<(Effect, Rect)> {
+    let t = theme();
+    let screen = frame.area();
+    let quick = |ms: u32| (ms, Interpolation::QuadOut);
+    Some(match cue {
+        Cue::Welcome => (fx::coalesce(quick(700)), screen),
+        Cue::Home => (
+            fx::fade_from_fg(t.shadow_bg, quick(350)).with_pattern(SweepPattern::up_to_down(8)),
+            screen,
+        ),
+        Cue::Popup => (
+            fx::fade_from_fg(t.text_secondary, quick(120)),
+            previous
+                .and_then(|before| changed_area(before, frame.buffer_mut()))
+                .unwrap_or(screen),
+        ),
+        Cue::CourseSwitched => (
+            fx::fade_from_fg(t.text_muted, quick(100)),
+            course_panels(app, screen),
+        ),
+        Cue::CourseSecured => (
+            fx::fade_from_fg(t.status_pass, quick(600))
+                .with_pattern(SweepPattern::left_to_right(16)),
+            summary_area(app, screen)?,
+        ),
+        Cue::SimulationToggled => (
+            fx::fade_from_fg(t.status_target, quick(250))
+                .with_pattern(SweepPattern::left_to_right(24)),
+            screen,
+        ),
+        // The focused field is the only thing drawn in this colour.
+        Cue::InputRejected => (
+            fx::fade_from_fg(t.status_fail, quick(400))
+                .with_filter(CellFilter::FgColor(t.input_active)),
+            screen,
+        ),
+    })
 }
 
 /// Bounding box of the cells that differ: the popup that just opened.
@@ -113,36 +371,166 @@ fn changed_area(before: &Buffer, after: &Buffer) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Category, Evaluation};
     use ratatui::{Terminal, backend::TestBackend};
 
+    struct Stage {
+        terminal: Terminal<TestBackend>,
+        transitions: Transitions,
+        app: App,
+    }
+
+    impl Stage {
+        /// A course with 40 in one of its two evaluations, already on screen.
+        fn new() -> Self {
+            let mut course = Course::new("Physics".to_string(), 55.0);
+            let mut category = Category::new("Exams".to_string(), 100.0);
+            category.evaluations = vec![
+                Evaluation::with_grade("E1".to_string(), 40.0),
+                Evaluation::new("E2".to_string()),
+            ];
+            course.categories.push(category);
+            let mut app = App {
+                selected_course: Some(0),
+                selected_category: Some(0),
+                ..Default::default()
+            };
+            app.courses_mut().push(course);
+            let mut stage = Self {
+                terminal: Terminal::new(TestBackend::new(120, 34)).unwrap(),
+                transitions: Transitions::default(),
+                app,
+            };
+            stage.frame(0);
+            stage
+        }
+
+        fn frame(&mut self, elapsed_ms: u64) -> Motion {
+            let motion = self
+                .transitions
+                .advance(&self.app, Duration::from_millis(elapsed_ms));
+            self.terminal
+                .draw(|frame| {
+                    super::super::draw(frame, &self.app, &motion);
+                    self.transitions.render(frame, &self.app);
+                })
+                .unwrap();
+            motion
+        }
+
+        fn grade_second(&mut self, grade: f64) {
+            self.app.courses_mut()[0].categories[0].evaluations[1].grade = Some(grade);
+        }
+    }
+
+    /// The 256-colour palette turns motion off, so there is nothing to test.
+    fn palette_has_motion() -> bool {
+        matches!(theme().text_primary, Color::Rgb(..))
+    }
+
     #[test]
-    fn transitions_finish_and_respect_disable_and_palette_fallback() {
-        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        let mut transitions = Transitions::default();
-        let mut app = App::default();
-        terminal
-            .draw(|frame| transitions.advance(frame, &app, Duration::ZERO))
-            .unwrap();
-        assert!(transitions.effect.is_none());
-        app.screen = Screen::Settings;
-        terminal
-            .draw(|frame| transitions.advance(frame, &app, Duration::ZERO))
-            .unwrap();
+    fn nothing_moves_at_rest() {
+        let mut stage = Stage::new();
+        assert_eq!(stage.transitions.next_frame_in(), None);
+        assert!(stage.frame(5_000).grade.is_none());
+        assert_eq!(stage.transitions.next_frame_in(), None);
+    }
+
+    #[test]
+    fn a_popup_fades_in_and_the_fade_ends() {
+        let mut stage = Stage::new();
+        stage.app.screen = Screen::Settings;
+        // The wait for the key must not use up the fade.
+        stage.frame(5_000);
         assert_eq!(
-            transitions.effect.is_some(),
-            matches!(theme().text_primary, Color::Rgb(..))
+            stage.transitions.next_frame_in().is_some(),
+            palette_has_motion()
         );
-        terminal
-            .draw(|frame| transitions.advance(frame, &app, Duration::from_millis(150)))
-            .unwrap();
-        assert!(transitions.effect.is_none());
-        assert_eq!(transitions.poll_interval(), Duration::from_millis(100));
-        app.screen = Screen::Help;
-        app.animations = false;
-        terminal
-            .draw(|frame| transitions.advance(frame, &app, Duration::ZERO))
-            .unwrap();
-        assert!(transitions.effect.is_none());
+        stage.frame(150);
+        assert_eq!(stage.transitions.next_frame_in(), None);
+    }
+
+    #[test]
+    fn a_new_grade_travels_and_then_settles() {
+        if !palette_has_motion() {
+            return;
+        }
+        let mut stage = Stage::new();
+        stage.grade_second(60.0);
+        let first = stage.frame(5_000);
+        assert_eq!(first.grade, Some(20.0));
+        assert_eq!(first.gain, Some(30.0));
+
+        let midway = stage.frame(100).grade.unwrap();
+        assert!(midway > 20.0 && midway < 50.0, "{midway}");
+        assert_eq!(stage.frame(300).grade, Some(50.0));
+
+        // Only the gain is left on screen: no reason to redraw until it goes.
+        assert!(stage.transitions.next_frame_in().unwrap() > FRAME);
+        assert!(stage.frame(2_000).gain.is_none());
+        assert_eq!(stage.transitions.next_frame_in(), None);
+    }
+
+    #[test]
+    fn securing_a_course_is_celebrated_and_any_key_ends_it() {
+        let mut stage = Stage::new();
+        stage.grade_second(90.0);
+        stage.transitions.advance(&stage.app, Duration::ZERO);
+        assert_eq!(
+            stage.transitions.cues.contains(&Cue::CourseSecured),
+            palette_has_motion()
+        );
+        assert_eq!(stage.transitions.hop.is_some(), palette_has_motion());
+        stage.transitions.finish();
+        assert!(!stage.frame(0).hopping);
+        assert_eq!(stage.transitions.next_frame_in(), None);
+    }
+
+    #[test]
+    fn the_owl_hops_twice_and_lands() {
+        if !palette_has_motion() {
+            return;
+        }
+        let mut stage = Stage::new();
+        stage.grade_second(90.0);
+        let step = HOP_STEP.as_millis() as u64;
+        let hops = [0, step, step, step, step].map(|ms| stage.frame(ms).hopping);
+        assert_eq!(hops, [true, false, true, false, false]);
+        assert!(stage.transitions.hop.is_none());
+    }
+
+    #[test]
+    fn the_light_crosses_the_wordmark_and_sleeps_until_the_next_pass() {
+        if !palette_has_motion() {
+            return;
+        }
+        let mut stage = Stage::new();
+        stage.app.screen = Screen::Home;
+        assert_eq!(stage.frame(5_000).shine, Some(0.0));
+        assert_eq!(stage.frame(700).shine, Some(0.5));
+
+        // A key ends this pass; the next one still comes.
+        stage.transitions.finish();
+        assert_eq!(stage.frame(0).shine, None);
+        let wait = stage.transitions.next_frame_in().unwrap();
+        assert!(wait > Duration::from_secs(5), "{wait:?}");
+        assert_eq!(stage.frame(wait.as_millis() as u64).shine, Some(0.0));
+
+        stage.app.screen = Screen::Main;
+        assert_eq!(stage.frame(0).shine, None);
+    }
+
+    #[test]
+    fn turning_animations_off_stops_everything() {
+        let mut stage = Stage::new();
+        stage.app.animations = false;
+        stage.app.screen = Screen::Help;
+        stage.grade_second(90.0);
+        assert!(stage.frame(0).grade.is_none());
+        assert_eq!(stage.transitions.next_frame_in(), None);
+        stage.app.screen = Screen::Home;
+        assert!(stage.frame(0).shine.is_none());
+        assert_eq!(stage.transitions.next_frame_in(), None);
     }
 
     #[test]

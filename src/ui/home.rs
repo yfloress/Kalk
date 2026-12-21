@@ -21,7 +21,7 @@
 
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
@@ -29,8 +29,9 @@ use ratatui::{
 
 use crate::app::App;
 
+use super::empty_state::draw_empty_state;
 use super::helpers::{
-    centered_rect, draw_scrollbar, focused_border_style, render_delete_confirmation,
+    centered_rows, draw_scrollbar, focused_border_style, render_delete_confirmation,
     render_input_field,
 };
 use super::home_metrics::draw_metrics;
@@ -38,28 +39,10 @@ use super::icons::icons;
 use super::keyhints::{render_hint, styled_keybindings};
 use super::surfaces::popup_block;
 use super::theme::theme;
+use super::transitions::Motion;
+use super::wordmark::{WORDMARK_HEIGHT, WORDMARK_WIDTH, draw_wordmark};
 
-/// Wordmark shown when there is nothing to report yet.
-const WORDMARK: &str = r#" ___  __    ________  ___       ___  __
-|\  \|\  \ |\   __  \|\  \     |\  \|\  \
-\ \  \/  /|\ \  \|\  \ \  \    \ \  \/  /|_
- \ \   ___  \ \   __  \ \  \    \ \   ___  \
-  \ \  \\ \  \ \  \ \  \ \  \____\ \  \\ \  \
-   \ \__\\ \__\ \__\ \__\ \_______\ \__\\ \__\
-    \|__| \|__|\|__|\|__|\|_______|\|__| \|__|"#;
-
-/// The wordmark as styled lines, ready to render left-aligned.
-pub(super) fn wordmark_lines(color: ratatui::style::Color) -> Vec<Line<'static>> {
-    WORDMARK
-        .lines()
-        .map(|l| Line::from(Span::styled(l, Style::default().fg(color))))
-        .collect()
-}
-
-/// Rows the wordmark needs, plus breathing room above and below.
-const WORDMARK_ROWS: u16 = 11;
-
-pub fn draw_home(frame: &mut Frame, app: &App) {
+pub fn draw_home(frame: &mut Frame, app: &App, motion: &Motion) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -74,7 +57,7 @@ pub fn draw_home(frame: &mut Frame, app: &App) {
         .split(chunks[0]);
 
     draw_semester_list(frame, app, columns[0]);
-    draw_metrics(frame, app, columns[1]);
+    draw_metrics(frame, app, motion, columns[1]);
     draw_home_footer(frame, app, chunks[1]);
 }
 
@@ -125,54 +108,27 @@ fn draw_semester_list(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-pub(super) fn draw_wordmark(frame: &mut Frame, app: &App, area: Rect) {
+/// A semester without courses: the wordmark, and how to go on.
+pub(super) fn draw_empty_semester(frame: &mut Frame, app: &App, motion: &Motion, area: Rect) {
     let m = app.messages();
-    let t = theme();
-
-    let art_w = WORDMARK
-        .lines()
-        .map(|l| l.chars().count())
-        .max()
-        .unwrap_or(0) as u16;
-
-    // Too cramped for the art — the hint alone is more useful than a mangled
-    // wordmark.
-    if area.height < WORDMARK_ROWS || area.width < art_w {
-        let hint = Paragraph::new(m.home_no_courses)
-            .style(Style::default().fg(t.text_muted))
-            .alignment(Alignment::Center);
-        frame.render_widget(hint, area);
-        return;
-    }
-
-    let art_h = WORDMARK.lines().count() as u16;
-    let top = area.y + (area.height.saturating_sub(WORDMARK_ROWS)) / 2;
-
-    // Centred as one block and drawn left-aligned inside it. Centring each
-    // line individually would shift them apart and break the diagonals,
-    // because the lines are not all the same width.
-    let art_area = Rect {
-        x: area.x + (area.width - art_w) / 2,
-        y: top,
-        width: art_w,
-        height: art_h,
+    let art_rows = if area.height >= WORDMARK_HEIGHT + 4 && area.width >= WORDMARK_WIDTH {
+        WORDMARK_HEIGHT + 1
+    } else {
+        0
     };
-    frame.render_widget(
-        Paragraph::new(wordmark_lines(t.status_info)).alignment(Alignment::Left),
-        art_area,
-    );
-
-    let hint_area = Rect {
-        x: area.x,
-        y: top + art_h + 1,
-        width: area.width,
-        height: 1,
-    };
-    frame.render_widget(
-        Paragraph::new(m.home_no_courses)
-            .style(Style::default().fg(t.text_muted))
-            .alignment(Alignment::Center),
-        hint_area,
+    let [_, art, text, _] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(art_rows),
+        Constraint::Length(3),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    draw_wordmark(frame, art, motion.shine);
+    draw_empty_state(
+        frame,
+        text,
+        &[m.home_no_courses],
+        &[("Enter", m.semester_open)],
     );
 }
 
@@ -235,7 +191,7 @@ fn draw_home_footer(frame: &mut Frame, app: &App, area: Rect) {
 pub fn draw_semester_popup(frame: &mut Frame, app: &App, is_new: bool) {
     let m = app.messages();
 
-    let area = centered_rect(50, 20, frame.area());
+    let area = centered_rows(50, 6, frame.area());
     frame.render_widget(Clear, area);
 
     let title = if is_new {

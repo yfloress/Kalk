@@ -19,37 +19,76 @@
 
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Clear, Paragraph, Wrap},
+    widgets::{Clear, Paragraph},
 };
 
 use crate::app::App;
+use crate::i18n::Messages;
 
+use super::helpers::draw_scrollbar;
 use super::keyhints::render_hint;
 use super::surfaces::popup_block;
 use super::theme::theme;
 
 /// Render the global keyboard cheat-sheet overlay.
-/// Groups shortcuts by purpose so the user can scan instead of read top-down.
 pub fn draw_help_popup(frame: &mut Frame, app: &App) {
     let m = app.messages();
-    let t = theme();
-    let term = frame.area();
-
-    // Centred popup with breathing room around the content.
-    let popup_w = 62u16.min(term.width.saturating_sub(2));
-    let popup_h = 41u16.min(term.height.saturating_sub(2));
-    let x = term.width.saturating_sub(popup_w) / 2;
-    let y = term.height.saturating_sub(popup_h) / 2;
-    let area = Rect::new(x, y, popup_w, popup_h);
-
-    frame.render_widget(Clear, area);
+    let area = popup_area(frame.area());
     let block = popup_block(format!(" {} ", m.help_title));
-    let inner = block.inner(area);
+    let [body, hint] = split(block.inner(area));
+    frame.render_widget(Clear, area);
     frame.render_widget(block, area);
 
+    let lines = help_lines(m);
+    let rows = lines.len();
+    let scroll = app.help_scroll.min(max_scroll(rows, body));
+    frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), body);
+    // On the popup's own border, clear of its corners.
+    let track = Rect::new(area.x, body.y, area.width, body.height);
+    draw_scrollbar(frame, track, rows, body.height.into(), scroll.into());
+
+    let close = ("Esc/Enter/?", m.help_close_hint);
+    if max_scroll(rows, body) > 0 {
+        render_hint(frame, &[("j/k", m.help_move_updown), close], hint);
+    } else {
+        render_hint(frame, &[close], hint);
+    }
+}
+
+/// Last scroll offset that still fills the overlay on a terminal this size.
+pub(crate) fn help_max_scroll(app: &App, width: u16, height: u16) -> u16 {
+    let area = popup_area(Rect::new(0, 0, width, height));
+    let [body, _] = split(popup_block("").inner(area));
+    max_scroll(help_lines(app.messages()).len(), body)
+}
+
+fn max_scroll(rows: usize, body: Rect) -> u16 {
+    rows.saturating_sub(body.height.into()) as u16
+}
+
+fn popup_area(term: Rect) -> Rect {
+    let width = 62u16.min(term.width.saturating_sub(2));
+    let height = 45u16.min(term.height.saturating_sub(2));
+    Rect::new(
+        term.width.saturating_sub(width) / 2,
+        term.height.saturating_sub(height) / 2,
+        width,
+        height,
+    )
+}
+
+/// The body, and the hint line under it.
+fn split(inner: Rect) -> [Rect; 2] {
+    Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner)
+}
+
+/// Every shortcut, grouped by purpose so the user can scan instead of read
+/// top-down.
+fn help_lines(m: &Messages) -> Vec<Line<'static>> {
+    let t = theme();
     let key_style = Style::default()
         .fg(t.footer_key)
         .add_modifier(Modifier::BOLD);
@@ -71,7 +110,7 @@ pub fn draw_help_popup(frame: &mut Frame, app: &App) {
     let undo_redo = format!("{} / {}", m.undo, m.redo);
     let copy_paste = format!("{} / {}", m.yank, m.paste);
 
-    let lines: Vec<Line> = vec![
+    vec![
         group(m.help_group_global),
         row("q", m.quit),
         row("?", m.help_open),
@@ -95,6 +134,7 @@ pub fn draw_help_popup(frame: &mut Frame, app: &App) {
         group(m.help_group_editing),
         row("n", m.help_new_generic),
         row("Enter", m.help_edit_selected),
+        row("0-9", m.help_quick_grade),
         row("d", m.help_delete_selected),
         row("Ctrl+N", m.bulk_add),
         row("Ctrl+Z / Y", &undo_redo),
@@ -111,15 +151,5 @@ pub fn draw_help_popup(frame: &mut Frame, app: &App) {
         group(m.help_group_view),
         row("S", m.settings),
         row("L", m.change_language),
-    ];
-
-    // The body scrolls under its own hint line, so reserve a row for it.
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(1)])
-        .split(inner);
-
-    let para = Paragraph::new(lines).wrap(Wrap { trim: false });
-    frame.render_widget(para, rows[0]);
-    render_hint(frame, &[("Esc/Enter/?", m.help_close_hint)], rows[1]);
+    ]
 }
