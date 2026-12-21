@@ -1,7 +1,8 @@
 [package]
 name = "kalk"
-version = "0.1.0"
+version = "1.2.0"
 edition = "2024"
+rust-version = "1.89"
 authors = ["yfloress"]
 description = "Manage courses, track grades, and automatically calculate the exact threshold needed to pass, all without touching the mouse."
 license = "AGPL-3.0-or-later"

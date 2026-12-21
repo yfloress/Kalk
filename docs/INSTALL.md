@@ -2,8 +2,7 @@
 
 Kalk is a pure-Rust terminal application. It has **no C dependencies** — you do
 not need `gcc`, `pkg-config`, or any `-dev` / `-devel` packages, only the Rust
-toolchain. It targets the Rust **2024 edition**, which requires **Rust 1.85 or
-newer**.
+toolchain, **1.89 or newer**.
 
 Supported platforms: **macOS** and **Linux** (Fedora, Debian/Ubuntu, Arch, and
 any other distribution with a recent Rust toolchain).
@@ -35,7 +34,7 @@ any other distribution with a recent Rust toolchain).
 
 | Requirement | Details |
 |-------------|---------|
-| **Rust** | >= 1.85 (edition 2024) |
+| **Rust** | >= 1.89 |
 | **Git** | To clone the repository |
 | **Nerd Font** | Optional — for icons (can be disabled in Settings) |
 
@@ -46,7 +45,7 @@ any other distribution with a recent Rust toolchain).
 Pick your platform. Afterwards, verify the toolchain on every platform with:
 
 ```bash
-rustc --version   # must report 1.85 or newer
+rustc --version   # must report 1.89 or newer
 ```
 
 ### macOS
@@ -73,7 +72,7 @@ source "$HOME/.cargo/env"
 ```
 
 The distro package (`sudo dnf install rust cargo`) also works **if** it provides
-Rust >= 1.85; otherwise use rustup as shown above.
+Rust >= 1.89; otherwise use rustup as shown above.
 
 ### Debian / Ubuntu
 

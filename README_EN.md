@@ -32,7 +32,7 @@ you need on what is left. No spreadsheets, no account, no mouse.
 
 ## Install
 
-You need [Git](https://git-scm.com/) and [Rust](https://rustup.rs/) 1.85 or
+You need [Git](https://git-scm.com/) and [Rust](https://rustup.rs/) 1.89 or
 newer, on Linux or macOS.
 
 ```bash

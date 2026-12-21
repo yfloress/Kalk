@@ -32,7 +32,7 @@ que necesitas en lo que queda. Sin planillas, sin cuenta y sin tocar el mouse.
 
 ## Instalación
 
-Necesitas [Git](https://git-scm.com/) y [Rust](https://rustup.rs/) 1.85 o más
+Necesitas [Git](https://git-scm.com/) y [Rust](https://rustup.rs/) 1.89 o más
 nuevo, en Linux o macOS.
 
 ```bash
